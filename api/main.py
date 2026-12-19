@@ -19,16 +19,6 @@ from datetime import datetime, timezone
 from PIL import Image as PILImage, ImageOps
 
 try:
-    import exifread
-except ImportError:
-    exifread = None
-
-try:
-    import piexif
-except ImportError:
-    piexif = None
-
-try:
     from pillow_heif import register_heif_opener
     register_heif_opener()
 except ImportError:
@@ -36,6 +26,16 @@ except ImportError:
 
 from core.auth import AuthManager
 from core.network import get_local_ip
+from core.dedup import HashIndex
+from core.ingest import build_metadata_record, register_saved_file
+from core.media_metadata import (
+    decimal_to_dms,
+    extract_gps,
+    extract_metadata_timestamp,
+    extract_mp4_creation_time,
+    extract_timestamp,
+    update_physical_gps,
+)
 
 app = FastAPI(title="Vault API & Dashboard")
 
@@ -88,9 +88,13 @@ RECOVERY_FILE = BASE_DIR / "vault_internal" / ".recovery_token"
 # However, we pass a safe path to avoid initial crash
 auth = AuthManager(get_robust_path(STORAGE_DIR / ".vault", "vault_auth"))
 
+# Deduplicacion SHA-256 compartida con el bot (tarea 30): mismo
+# indice en disco; HashIndex se recarga si el otro proceso lo toca.
+hash_index = HashIndex(STORAGE_DIR / "dedup" / "hash_index.json")
+
 def reinitialize_config():
     """Dynamically re-initializes configuration variables after .env has changed."""
-    global STORAGE_DIR, SAFE_STORAGE_DIR, META_LOG, CACHE_DIR, CHUNKS_DIR, AUDIT_LOG, auth
+    global STORAGE_DIR, SAFE_STORAGE_DIR, META_LOG, CACHE_DIR, CHUNKS_DIR, AUDIT_LOG, auth, hash_index
     from dotenv import load_dotenv
     load_dotenv(override=True)
     
@@ -112,6 +116,7 @@ def reinitialize_config():
         print(f"[AUTH_ERROR] Could not create state directory: {e}")
     auth.linked_devices = auth._load(auth.state_file)
     
+    hash_index = HashIndex(STORAGE_DIR / "dedup" / "hash_index.json")
     # Reload metadata
     metadata_cache.load()
     print(f"[CONFIG] Reinitialized config with STORAGE_DIR: {STORAGE_DIR}")
@@ -198,257 +203,26 @@ def log_audit(action: str, path: Path, device_info: dict):
     except Exception as e:
         print(f"[AUDIT_ERROR] {e}")
 
-def extract_mp4_creation_time(file_path: Path) -> Optional[str]:
-    """Pure Python parser to extract creation time from MP4/MOV atoms (mvhd)."""
-    try:
-        with open(file_path, "rb") as f:
-            data = f.read(1024 * 1024)
-            idx = data.find(b"mvhd")
-            if idx == -1:
-                try:
-                    f.seek(-1024 * 1024, 2)
-                    data2 = f.read(1024 * 1024)
-                    idx = data2.find(b"mvhd")
-                    if idx != -1:
-                        data = data2
-                except:
-                    pass
-            
-            if idx != -1:
-                version = data[idx + 4]
-                import struct
-                if version == 0:
-                    creation_time_secs = struct.unpack(">I", data[idx + 8:idx + 12])[0]
-                elif version == 1:
-                    creation_time_secs = struct.unpack(">Q", data[idx + 8:idx + 16])[0]
-                else:
-                    return None
-                
-                # Apple epoch (seconds since midnight Jan 1, 1904) to Unix epoch (Jan 1, 1970)
-                epoch_diff = 2082844800
-                utc_timestamp = creation_time_secs - epoch_diff
-                if 0 < utc_timestamp < 4102444800: # reasonable range (1970 to 2100)
-                    dt = datetime.fromtimestamp(utc_timestamp, tz=timezone.utc)
-                    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-    except Exception as e:
-        print(f"[MP4_PARSER_ERROR] {e}")
-    return None
 
-def extract_metadata_timestamp(file_path: Path, content_type: Optional[str] = None) -> Optional[str]:
-    """Extracts date/time from EXIF, FFprobe, or Filename. Returns None if none found."""
-    ext = file_path.suffix.lower()
-    filename = file_path.name
-    
-    is_image = (ext in {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}) or (content_type and content_type.startswith("image/"))
-    is_video = (ext in {".mp4", ".mov", ".avi", ".mkv", ".webm"}) or (content_type and content_type.startswith("video/"))
-    
-    # Structural fallback if unrecognized or generic extension/mimetype (e.g. from Android share intents)
-    if not is_image and not is_video:
-        try:
-            from PIL import Image as PILImage
-            with PILImage.open(file_path) as img:
-                is_image = True
-        except:
-            pass
-            
-        if not is_image:
-            try:
-                import subprocess
-                cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", str(file_path)]
-                result = subprocess.run(cmd, capture_output=True, text=True)
-                if result.returncode == 0:
-                    meta = json.loads(result.stdout)
-                    if "format" in meta:
-                        is_video = True
-            except:
-                pass
-    
-    # 1. Try EXIF for images (supporting JPG, JPEG, PNG, WEBP, HEIC, HEIF)
-    if is_image:
-        # Try exifread first (highly reliable for HEIC/JPEG and pure Python)
-        if exifread:
-            try:
-                with open(file_path, 'rb') as f:
-                    tags = exifread.process_file(f, details=False)
-                    tag = tags.get('EXIF DateTimeOriginal') or tags.get('Image DateTime') or tags.get('EXIF DateTimeDigitized')
-                    if tag:
-                        try:
-                            date_str = str(tag).strip().replace('\x00', '')
-                            dt = datetime.strptime(date_str, "%Y:%m:%d %H:%M:%S")
-                            return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-                        except:
-                            pass
-            except:
-                pass
 
-        # Fallback to PIL (Pillow) if exifread is not available or didn't find anything
-        try:
-            from PIL import Image as PILImage
-            from PIL.ExifTags import TAGS
-            with PILImage.open(file_path) as img:
-                exif = img._getexif()
-                if exif:
-                    # Buscar etiquetas de fecha comunes
-                    for tag_id, value in exif.items():
-                        tag = TAGS.get(tag_id, tag_id)
-                        if tag in ('DateTimeOriginal', 'DateTime', 'DateTimeDigitized') and value:
-                            try:
-                                # EXIF format is usually "YYYY:MM:DD HH:MM:SS"
-                                # But sometimes it has weird or null characters at the end
-                                date_str = str(value).strip().replace('\x00', '')
-                                dt = datetime.strptime(date_str, "%Y:%m:%d %H:%M:%S")
-                                return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-                            except:
-                                pass
-        except:
-            pass
-            
-    # 2. Try FFprobe for videos
-    elif is_video:
-        try:
-            import subprocess
-            cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", str(file_path)]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            if result.returncode == 0:
-                meta = json.loads(result.stdout)
-                tags = meta.get("format", {}).get("tags", {})
-                # Try various creation tags
-                creation_time = tags.get("creation_time") or tags.get("com.apple.quicktime.creationdate")
-                if creation_time:
-                    return creation_time
-        except:
-            pass
-            
-        # Pure Python fallback for MP4/MOV if ffprobe is not installed or fails
-        if ext in {".mp4", ".mov"}:
-            ts = extract_mp4_creation_time(file_path)
-            if ts:
-                return ts
-            
-    # 3. Try to extract from filename (Pattern: YYYYMMDD or YYYY-MM-DD)
-    # Common on mobiles: IMG_20230515_... or VID_20230515_...
-    import re
-    date_match = re.search(r'(\d{4})[-_]?(\d{2})[-_]?(\d{2})', filename)
-    if date_match:
-        try:
-            year, month, day = date_match.groups()
-            # Check if it looks like a reasonable date
-            if 1990 <= int(year) <= 2100 and 1 <= int(month) <= 12 and 1 <= int(day) <= 31:
-                return f"{year}-{month}-{day}T12:00:00Z"
-        except:
-            pass
-            
-    return None
 
-def extract_timestamp(file_path: Path) -> str:
-    """Extracts the most accurate date possible from a file and returns it in ISO format."""
-    ts = extract_metadata_timestamp(file_path)
-    if ts:
-        return ts
 
-    # 4. Fallback to system modification date (in UTC)
-    try:
-        mtime = file_path.stat().st_mtime
-        return datetime.fromtimestamp(mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    except:
-        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-def extract_gps(file_path: Path) -> Optional[dict]:
-    """Extracts GPS coordinates (latitude, longitude) from an image or video."""
-    ext = file_path.suffix.lower()
-    try:
-        if ext in {".jpg", ".jpeg", ".png", ".webp"}:
-            from PIL import Image as PILImage
-            from PIL.ExifTags import TAGS, GPSTAGS
-            with PILImage.open(file_path) as img:
-                exif = img._getexif()
-                if exif and 34853 in exif: # GPSInfo
-                    gps_info = {}
-                    for key, val in exif[34853].items():
-                        decode = GPSTAGS.get(key, key)
-                        gps_info[decode] = val
-                    if "GPSLatitude" in gps_info and "GPSLongitude" in gps_info:
-                        def parse_dms(dms, ref):
-                            try:
-                                dec = float(dms[0]) + float(dms[1])/60 + float(dms[2])/3600
-                                return -dec if ref in ['S', 'W'] else dec
-                            except Exception as e:
-                                print(f"[GPS_DMS_ERROR] Error parsing DMS {dms} Ref {ref}: {e}")
-                                raise e
-                        try:
-                            lat = parse_dms(gps_info["GPSLatitude"], gps_info.get("GPSLatitudeRef", "N"))
-                            lon = parse_dms(gps_info["GPSLongitude"], gps_info.get("GPSLongitudeRef", "E"))
-                            return {"lat": lat, "lon": lon}
-                        except Exception as e:
-                            print(f"[GPS_PARSE_ERROR] Error parsing GPS coords: {e}")
-        elif ext in {".mp4", ".mov", ".avi", ".mkv"}:
-            import subprocess
-            import re
-            cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", str(file_path)]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            if result.returncode == 0:
-                meta = json.loads(result.stdout)
-                tags = meta.get("format", {}).get("tags", {})
-                loc = tags.get("location") or tags.get("com.apple.quicktime.location.ISO6709")
-                if loc:
-                    match = re.search(r'([+-]\d+\.\d+)([+-]\d+\.\d+)', str(loc))
-                    if match:
-                        return {"lat": float(match.group(1)), "lon": float(match.group(2))}
-    except Exception as e:
-        print(f"[GPS_EXTRACT_ERROR] Could not extract GPS for {file_path.name}: {e}")
-    return None
-
-def decimal_to_dms(decimal: float):
-    """Converts decimal degrees to piexif DMS tuple format ((deg, 1), (min, 1), (sec, 100))."""
-    degrees = int(abs(decimal))
-    minutes = int((abs(decimal) - degrees) * 60)
-    seconds = round(((abs(decimal) - degrees) * 60 - minutes) * 60 * 100)
-    return ((degrees, 1), (minutes, 1), (seconds, 100))
-
-def update_physical_gps(file_path: Path, lat: float, lon: float):
-    """Updates EXIF GPS coordinates preserving filesystem modification times."""
-    if file_path.suffix.lower() not in {".jpg", ".jpeg", ".webp", ".tif", ".tiff"}:
-        return False
-        
-    try:
-        import os
-        if piexif is None:
-            return False
-            
-        stat_info = file_path.stat()
-        original_atime = stat_info.st_atime
-        original_mtime = stat_info.st_mtime
-        
-        try:
-            exif_dict = piexif.load(str(file_path))
-        except piexif.InvalidImageDataError:
-            exif_dict = {"0th": {}, "Exif": {}, "GPS": {}, "Interop": {}, "1st": {}, "thumbnail": None}
-            
-        if "GPS" not in exif_dict:
-            exif_dict["GPS"] = {}
-            
-        exif_dict["GPS"][piexif.GPSIFD.GPSLatitudeRef] = b'N' if lat >= 0 else b'S'
-        exif_dict["GPS"][piexif.GPSIFD.GPSLatitude] = decimal_to_dms(lat)
-        exif_dict["GPS"][piexif.GPSIFD.GPSLongitudeRef] = b'E' if lon >= 0 else b'W'
-        exif_dict["GPS"][piexif.GPSIFD.GPSLongitude] = decimal_to_dms(lon)
-        exif_dict["GPS"][piexif.GPSIFD.GPSVersionID] = (2, 2, 0, 0)
-        
-        exif_bytes = piexif.dump(exif_dict)
-        piexif.insert(exif_bytes, str(file_path))
-        
-        os.utime(file_path, (original_atime, original_mtime))
-        return True
-    except Exception as e:
-        print(f"[GPS_UPDATE_ERROR] Error updating EXIF for {file_path.name}: {e}")
-        return False
 
 class MetadataManager:
     def __init__(self):
         self._cache = {}
-        
+        self._loaded = False
+        self._meta_offset = 0
+        self._meta_tail = b""
+
     def load(self):
         """Loads the metadata log into RAM for instant searches, auto-healing incorrect paths on startup."""
         if not META_LOG.exists():
+            self._cache = {}
+            self._loaded = True
+            self._meta_offset = 0
+            self._meta_tail = b""
             return
         
         # 1. Escanear archivos físicos reales bajo el STORAGE_DIR actual
@@ -529,11 +303,72 @@ class MetadataManager:
                     print(f"[SELF-HEAL_ERROR] Error al guardar metadatos reparados: {save_err}")
 
             self._cache = new_cache
+            self._loaded = True
+            try:
+                self._meta_offset = META_LOG.stat().st_size
+                with open(META_LOG, "rb") as f:
+                    f.seek(max(0, self._meta_offset - 64))
+                    self._meta_tail = f.read()
+            except OSError:
+                self._meta_offset = 0
+                self._meta_tail = b""
             print(f"[META] Cache loaded: {len(self._cache)} files indexed in RAM. (Self-heal: {healed_count} repaired)")
         except Exception as e:
             print(f"[META_ERROR] Error loading metadata: {e}")
             
+    def refresh_if_changed(self):
+        """Incorpora sin reiniciar lo que otro proceso (el bot) anadio
+        a metadata.jsonl: lee solo las lineas nuevas desde el ultimo
+        offset. Si el archivo encogio (reescritura/borrado), recarga."""
+        try:
+            size = META_LOG.stat().st_size
+        except OSError:
+            return
+        if not self._loaded or size < self._meta_offset:
+            self.load()
+            return
+        if size == self._meta_offset:
+            return
+        try:
+            with open(META_LOG, "rb") as f:
+                # Si la cola ya leida cambio, el archivo fue reescrito
+                # (borrado/GPS): recarga completa en vez de leer a ciegas.
+                if self._meta_tail:
+                    f.seek(self._meta_offset - len(self._meta_tail))
+                    if f.read(len(self._meta_tail)) != self._meta_tail:
+                        self.load()
+                        return
+                f.seek(self._meta_offset)
+                chunk = f.read()
+        except OSError:
+            return
+        if not chunk.endswith(b"\n"):
+            chunk = chunk[:chunk.rfind(b"\n") + 1]
+        if not chunk:
+            return
+        self._meta_offset += len(chunk)
+        self._meta_tail = (self._meta_tail + chunk)[-64:]
+        for line in chunk.decode("utf-8", errors="ignore").splitlines():
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            item_id = item.get("id") or hashlib.md5(
+                item.get("saved_path", "").encode()).hexdigest()
+            item["id"] = item_id
+            self._cache[item_id] = item
+
+    def find_by_path(self, saved_path: str) -> Optional[dict]:
+        self.refresh_if_changed()
+        for item in self._cache.values():
+            if item.get("saved_path") == saved_path:
+                return item
+        return None
+
     def get_item(self, item_id: str) -> Optional[dict]:
+        self.refresh_if_changed()
         return self._cache.get(item_id)
 
     def get_path(self, item_id: str) -> Optional[str]:
@@ -755,6 +590,7 @@ async def get_folders_meta(x_device_token: str = Header(...)):
     role = device.get("role", "standard")
     allowed_folders = device.get("allowed_folders", [])
     
+    metadata_cache.refresh_if_changed()
     # Agrupar timestamps por carpeta desde la caché en RAM
     folder_stats = {}
     for item in metadata_cache._cache.values():
@@ -814,6 +650,7 @@ async def get_items(x_device_token: str = Header(...)):
 
     items = []
     cache_modified = False
+    metadata_cache.refresh_if_changed()
     try:
         for item in list(metadata_cache._cache.values()):
             try:
@@ -1388,43 +1225,46 @@ async def upload_file(
         with open(file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
             
-        # Determine final timestamp
-        # 1. Try to extract authentic metadata from file (EXIF/FFprobe/filename)
-        final_timestamp = extract_metadata_timestamp(file_path, file.content_type)
-        fallback_used = False
-        
-        # 2. If no authentic metadata, prioritize original_date from the client if provided
-        if not final_timestamp and original_date:
-            final_timestamp = original_date
-            
-        # 3. If still no timestamp, fallback to the current date/time (the upload time)
-        if not final_timestamp:
-            final_timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            fallback_used = True
-
-        gps_data = extract_gps(file_path)
-        item = {
-            "id": secrets.token_hex(8),
-            "name": file.filename,
-            "saved_path": str(file_path),
-            "timestamp": final_timestamp,
-            "source": "mobile",
-            "context": context,
-            "gps": gps_data,
-            "gps_scanned": True
-        }
+        # Ingesta compartida con el bot (tarea 30): deduplicacion
+        # SHA-256 contra el mismo HashIndex y misma fecha/GPS. Si ya
+        # existia (p. ej. subido por Telegram), no se guarda de nuevo
+        # ni se crea registro: se devuelve el item existente.
+        result = register_saved_file(
+            file_path, hash_index,
+            content_type=file.content_type,
+            original_date=original_date,
+            filename_hint=safe_filename,
+        )
+        if result.is_duplicate:
+            existing = metadata_cache.find_by_path(result.existing_path)
+            log_audit("UPLOAD_DUPLICATE", Path(result.existing_path), device)
+            return {
+                "status": "success",
+                "id": existing.get("id") if existing else None,
+                "duplicate": True,
+                "fallback_used": False,
+                "timestamp": existing.get("timestamp") if existing else None,
+            }
+        item = build_metadata_record(
+            item_id=secrets.token_hex(8),
+            name=file.filename,
+            saved_path=file_path,
+            source="mobile",
+            context=context,
+            result=result,
+        )
         with open(META_LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(item) + "\n")
-            
+
         # Sync RAM Cache
         metadata_cache.update(item)
-            
+
         update_folder_meta(context)
             
         # Log Audit
         log_audit("UPLOAD", file_path, device)
             
-        return {"status": "success", "id": item["id"], "fallback_used": fallback_used, "timestamp": final_timestamp}
+        return {"status": "success", "id": item["id"], "duplicate": False, "fallback_used": result.fallback_used, "timestamp": result.timestamp}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1585,29 +1425,35 @@ async def complete_chunk_upload(
                 with open(chunk_file, "rb") as infile:
                     shutil.copyfileobj(infile, outfile, length=1024*1024)
                     
-        # Extract metadata timestamp
-        final_timestamp = extract_metadata_timestamp(file_path)
-        fallback_used = False
-        if not final_timestamp and original_date:
-            final_timestamp = original_date
-        if not final_timestamp:
-            final_timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            fallback_used = True
-            
-        gps_data = extract_gps(file_path)
-        item = {
-            "id": secrets.token_hex(8),
-            "name": Path(filename).name,
-            "saved_path": str(file_path),
-            "timestamp": final_timestamp,
-            "source": "mobile_chunked",
-            "context": context,
-            "gps": gps_data,
-            "gps_scanned": True
-        }
+        # Ingesta compartida con el bot (tarea 30), igual que en
+        # /api/upload: deduplicacion SHA-256 y fecha/GPS comunes.
+        result = register_saved_file(
+            file_path, hash_index,
+            original_date=original_date,
+            filename_hint=safe_filename,
+        )
+        if result.is_duplicate:
+            existing = metadata_cache.find_by_path(result.existing_path)
+            log_audit("UPLOAD_DUPLICATE", Path(result.existing_path), device)
+            shutil.rmtree(session_dir, ignore_errors=True)
+            return {
+                "status": "success",
+                "id": existing.get("id") if existing else None,
+                "duplicate": True,
+                "fallback_used": False,
+                "timestamp": existing.get("timestamp") if existing else None,
+            }
+        item = build_metadata_record(
+            item_id=secrets.token_hex(8),
+            name=Path(filename).name,
+            saved_path=file_path,
+            source="mobile_chunked",
+            context=context,
+            result=result,
+        )
         with open(META_LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(item) + "\n")
-            
+
         metadata_cache.update(item)
         update_folder_meta(context)
         log_audit("UPLOAD_CHUNKED", file_path, device)
@@ -1615,7 +1461,7 @@ async def complete_chunk_upload(
         # Clean up session directory immediately to free storage
         shutil.rmtree(session_dir, ignore_errors=True)
         
-        return {"status": "success", "id": item["id"], "fallback_used": fallback_used, "timestamp": final_timestamp}
+        return {"status": "success", "id": item["id"], "duplicate": False, "fallback_used": result.fallback_used, "timestamp": result.timestamp}
     except HTTPException:
         raise
     except Exception as e:
@@ -1679,8 +1525,9 @@ async def delete_item(item_id: str, x_device_token: str = Header(...)):
         with open(META_LOG, "w", encoding="utf-8") as f:
             f.writelines(remaining_items)
 
-        # 4. Sync RAM Cache
+        # 4. Sync RAM Cache y olvidar el hash (resubida posible)
         metadata_cache.remove(item_id)
+        hash_index.discard_path(p)
         
         if target_item.get("context"):
             update_folder_meta(target_item.get("context"))
@@ -1886,6 +1733,7 @@ def batch_download(
     allowed_folders = device.get("allowed_folders", [])
     
     # Build a lookup of items by ID from metadata_cache
+    metadata_cache.refresh_if_changed()
     requested_ids = set(req.ids)
     files_to_zip = []
     

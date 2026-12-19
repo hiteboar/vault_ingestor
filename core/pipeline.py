@@ -4,7 +4,8 @@ from typing import Optional, Dict, List
 from .models import IncomingMedia
 from .storage import save_media
 from .metadata import append_jsonl
-from .dedup import sha256_file, HashIndex
+from .dedup import HashIndex
+from .ingest import build_metadata_record, item_id_for_path, register_saved_file
 
 ALLOWED_PREFIXES = ("image/", "video/")
 
@@ -38,40 +39,36 @@ def process_one(
     # Save first
     saved_path = save_media(base_dir, media, context=context, fsync=True, formats_dict=formats_dict)
 
-    is_dup = False
-    existing = None
-    file_hash = None
-    path_to_report = saved_path
+    # Ingesta compartida con la API (tarea 30): misma deduplicacion
+    # SHA-256 contra el mismo HashIndex, misma fecha real EXIF/MP4
+    # (con el nombre sugerido como pista) y mismo GPS. Si es
+    # duplicado, register_saved_file borra la copia y no se crea un
+    # registro nuevo en metadata.jsonl.
+    result = register_saved_file(
+        saved_path,
+        hash_index,
+        content_type=media.content_type,
+        filename_hint=media.suggested_filename,
+    )
+    if result.is_duplicate:
+        return Path(result.existing_path), True, result.existing_path, result.sha256
 
-    if hash_index is not None:
-        file_hash = sha256_file(saved_path)
-        existing = hash_index.exists(file_hash)
+    append_jsonl(meta_log, build_metadata_record(
+        item_id=item_id_for_path(saved_path),
+        name=media.suggested_filename or saved_path.name,
+        saved_path=saved_path,
+        source=media.source,
+        context=context,
+        result=result,
+        extra={
+            "sender_id": media.sender_id,
+            "sender_name": media.sender_name,
+            "content_type": media.content_type,
+            "size_bytes": media.size_bytes,
+            "external_ids": media.external_ids,
+            "suggested_filename": media.suggested_filename,
+            "received_at": media.received_at.isoformat(),
+        },
+    ))
 
-        if existing:
-            is_dup = True
-            # Don't save duplicate: delete the newly saved one
-            saved_path.unlink(missing_ok=True)
-            path_to_report = Path(existing)
-        else:
-            hash_index.add(file_hash, saved_path)
-
-    import hashlib
-    append_jsonl(meta_log, {
-        "id": hashlib.md5(str(saved_path).encode()).hexdigest(),
-        "source": media.source,
-        "sender_id": media.sender_id,
-        "sender_name": media.sender_name,
-        "content_type": media.content_type,
-        "size_bytes": media.size_bytes,
-        "saved_path": str(saved_path),
-        "reported_path": str(path_to_report),
-        "external_ids": media.external_ids,
-        "suggested_filename": media.suggested_filename,
-        "received_at": media.received_at.isoformat(),
-        "context": context,
-        "sha256": file_hash,
-        "is_duplicate": is_dup,
-        "duplicate_of": existing,
-    })
-
-    return path_to_report, is_dup, existing, file_hash
+    return saved_path, False, None, result.sha256
