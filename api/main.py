@@ -41,10 +41,11 @@ app = FastAPI(title="Vault API & Dashboard")
 # Enable CORS for the webapp and desktop console
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # Expand for production if needed
+    allow_origins=['*'],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=['*'],
+    allow_headers=['*'],
+    expose_headers=['X-Total-Count', 'X-Offset', 'X-Limit']
 )
 
 import sys
@@ -401,25 +402,120 @@ class MetadataManager:
 
 metadata_cache = MetadataManager()
 thumb_semaphore = asyncio.Semaphore(3)  # Limit of 3 simultaneous generations
+import threading
+_cache_lock = threading.Lock()  # serializa maintain_cache (tarea 32)
 
-async def pre_generate_thumbnails_worker():
-    """Background worker that looks for files without thumbnails and generates them without haste."""
-    print("[WORKER] Starting pre-generation of thumbnails...")
-    # Get snapshot of current IDs
-    ids = list(metadata_cache._cache.keys())
-    for item_id in ids:
-        thumb_path = CACHE_DIR / f"{item_id}.webp"
-        if not thumb_path.exists():
+def _thumb_cache_max_mb() -> int:
+    try:
+        val = int(os.environ.get("THUMB_CACHE_MAX_MB", "500"))
+        return val if val > 0 else 500
+    except (ValueError, TypeError):
+        return 500
+
+def _generate_thumbnail(item_id: str, orig_path: Path) -> Optional[Path]:
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        for ext in (".webp", ".jpg"):
+            p = CACHE_DIR / f"{item_id}{ext}"
+            if p.exists():
+                return p
+        if not orig_path.exists():
+            return None
+        
+        ext_lower = orig_path.suffix.lower()
+        img_exts = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif"}
+        vid_exts = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
+        
+        im = None
+        if ext_lower in img_exts:
             try:
-                # We simulate an internal request to leverage generation logic with semaphore
-                # But we do it in a way that doesn't block critical applications
-                await asyncio.sleep(0.5) # Pausa entre generaciones para no ahogar la Pi
-                # Llamamos a una función interna de generación (refactorizamos get_thumbnail después si es necesario)
-                # Por ahora, simplemente dejamos que ocurra bajo demanda o implementamos aquí
-                pass 
-            except:
+                im = PILImage.open(orig_path)
+            except Exception:
+                pass
+        elif ext_lower in vid_exts:
+            tmp_jpg = CACHE_DIR / f"{item_id}.tmp.jpg"
+            import subprocess
+            res = subprocess.run(
+                ["ffmpeg", "-y", "-i", str(orig_path), "-ss", "00:00:01", "-vframes", "1", "-q:v", "4", str(tmp_jpg)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            if res.returncode == 0 and tmp_jpg.exists():
+                try:
+                    im = PILImage.open(tmp_jpg)
+                    im.load()
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        tmp_jpg.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+        else:
+            try:
+                im = PILImage.open(orig_path)
+            except Exception:
+                tmp_jpg = CACHE_DIR / f"{item_id}.tmp.jpg"
+                import subprocess
+                res = subprocess.run(
+                    ["ffmpeg", "-y", "-i", str(orig_path), "-ss", "00:00:01", "-vframes", "1", "-q:v", "4", str(tmp_jpg)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+                if res.returncode == 0 and tmp_jpg.exists():
+                    try:
+                        im = PILImage.open(tmp_jpg)
+                        im.load()
+                    except Exception:
+                        pass
+                    finally:
+                        try:
+                            tmp_jpg.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+
+        if im is None:
+            return None
+
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "P"):
+            im = im.convert("RGB")
+        im.thumbnail((300, 300))
+
+        out_path = CACHE_DIR / f"{item_id}.webp"
+        try:
+            im.save(out_path, "WEBP", quality=70)
+        except Exception:
+            out_path = CACHE_DIR / f"{item_id}.jpg"
+            im.save(out_path, "JPEG", quality=75)
+
+        with _cache_lock:
+            maintain_cache(CACHE_DIR, _thumb_cache_max_mb())
+        return out_path
+    except Exception:
+        return None
+
+async def _pre_generate_one(item_id: str) -> None:
+    saved_path = metadata_cache.get_path(item_id)
+    if not saved_path or not Path(saved_path).exists():
+        return
+    async with thumb_semaphore:
+        await asyncio.to_thread(_generate_thumbnail, item_id, Path(saved_path))
+
+async def pre_generate_thumbnails_worker() -> None:
+    print("[WORKER] Iniciando pre-generación de miniaturas")
+    count = 0
+    try:
+        ids = list(metadata_cache._cache.keys())
+        for item_id in ids:
+            if any((CACHE_DIR / f"{item_id}{ext}").exists() for ext in (".webp", ".jpg")):
                 continue
-    print("[WORKER] Pre-generation completed.")
+            await _pre_generate_one(item_id)
+            if any((CACHE_DIR / f"{item_id}{ext}").exists()
+                   for ext in (".webp", ".jpg")):
+                count += 1
+            await asyncio.sleep(0.5)
+    except Exception as e:
+        print(f"[WORKER] Error en bucle: {e}")
+    print(f"[WORKER] Finalizado. Generadas: {count}")
 
 cloudflare_tunnel = None
 
@@ -441,7 +537,7 @@ async def startup_event():
 
     
     # Lanzar worker de pre-generación en segundo plano (sin esperar)
-    # asyncio.create_task(pre_generate_thumbnails_worker())
+    asyncio.create_task(pre_generate_thumbnails_worker())
     
     if os.getenv("ENABLE_REMOTE_ACCESS", "false").lower() == "true":
         import threading
@@ -657,85 +753,121 @@ async def create_folder(data: FolderCreate, x_device_token: str = Header(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/items")
-async def get_items(x_device_token: str = Header(...)):
+async def get_items(
+    x_device_token: Optional[str] = Header(None),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    desde: Optional[str] = Query(None),
+    hasta: Optional[str] = Query(None)
+):
+    import os
+    from fastapi.responses import JSONResponse
+
     device = auth.get_device_info(x_device_token)
     if not device:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-    role = device.get("role", "standard")
+    metadata_cache.refresh_if_changed()
+    items_dict = getattr(metadata_cache, "_cache", {})
+
+    role = device.get("role")
     allowed_folders = device.get("allowed_folders", [])
 
-    items = []
-    cache_modified = False
-    metadata_cache.refresh_if_changed()
-    try:
-        for item in list(metadata_cache._cache.values()):
-            try:
-                saved_path = Path(item["saved_path"])
-                
-                # Verify physical existence
-                if not saved_path.exists():
-                    continue
-                
-                # Verify access for standard users
-                if role != "admin":
-                    try:
-                        rel_to_storage = saved_path.relative_to(STORAGE_DIR)
-                        folder_name = rel_to_storage.parts[0] if len(rel_to_storage.parts) > 1 else "root"
-                    except ValueError:
-                        folder_name = "root"
-                    if folder_name not in allowed_folders and "*" not in allowed_folders:
-                        continue
+    filtered_items = []
+    for item_id, item_data in items_dict.items():
+        if not isinstance(item_data, dict):
+            continue
 
-                # Ensure unique ID and basic structure
-                if "id" not in item:
-                    item["id"] = hashlib.md5(item.get("saved_path", "unknown").encode()).hexdigest()
-                if "name" not in item:
-                    item["name"] = item.get("suggested_filename") or saved_path.name
-                if "timestamp" not in item:
-                    item["timestamp"] = item.get("received_at") or "1970-01-01T00:00:00Z"
-                if "context" not in item:
-                    item["context"] = "root"
+        item = item_data
+        
+        saved_path_str = item.get("saved_path")
+        if not saved_path_str:
+            continue
+        saved_path = Path(saved_path_str)
+        if not saved_path.exists():
+            continue
 
-                # Extract GPS on the fly if not already scanned
-                if "gps" not in item and not item.get("gps_scanned", False):
-                    gps_data = extract_gps(saved_path)
-                    item["gps"] = gps_data
-                    item["gps_scanned"] = True
-                    cache_modified = True
+        try:
+            rel = saved_path.relative_to(STORAGE_DIR)
+            folder_name = rel.parts[0] if len(rel.parts) > 1 else "root"
+        except ValueError:
+            folder_name = "root"
 
-                # Generate web_path relative to STORAGE or BASE
-                try:
-                    # Try relative to storage first (most common)
-                    rel = saved_path.relative_to(SAFE_STORAGE_DIR)
-                    item["web_path"] = str(rel).replace("\\", "/")
-                except ValueError:
-                    try:
-                        # Try relative to project root
-                        rel = saved_path.relative_to(BASE_DIR)
-                        item["web_path"] = str(rel).replace("\\", "/")
-                    except ValueError:
-                        # Fallback to filename
-                        item["web_path"] = saved_path.name
-                items.append(item)
-            except Exception:
+        if role != "admin":
+            if (folder_name not in allowed_folders
+                    and "*" not in allowed_folders):
                 continue
-                
-        # If cache was updated, save it back to META_LOG
-        if cache_modified:
-            try:
-                with open(META_LOG, "w", encoding="utf-8") as f:
-                    for val in metadata_cache._cache.values():
-                        f.write(json.dumps(val) + "\n")
-            except Exception as write_err:
-                print(f"[GPS_WRITE_ERROR] Failed to save GPS updates to log: {write_err}")
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-    
-    # Sort by timestamp (newest first)
-    items.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
-    return items
+        if not item.get("id"):
+            item["id"] = hashlib.md5(item.get("saved_path", "unknown").encode()).hexdigest()
+        if not item.get("name"):
+            item["name"] = item.get("suggested_filename") or saved_path.name
+        if not item.get("timestamp"):
+            item["timestamp"] = item.get("received_at") or "1970-01-01T00:00:00Z"
+        if "context" not in item:
+            item["context"] = "root"
+
+        ts = item.get("timestamp", "")
+        if desde and ts < desde:
+            continue
+        if hasta and ts >= hasta:
+            continue
+
+        filtered_items.append(item)
+
+    filtered_items.sort(
+        key=lambda x: (x.get("timestamp", ""), x.get("id", "")),
+        reverse=True
+    )
+
+    total = len(filtered_items)
+
+    if limit is not None:
+        page_items = filtered_items[offset : offset + limit]
+    else:
+        page_items = filtered_items[offset:]
+
+    gps_changed = False
+
+    for item in page_items:
+        try:
+            p = Path(item["saved_path"])
+            if 'gps' not in item and not item.get('gps_scanned', False):
+                coords = extract_gps(p)
+                item["gps"] = coords
+                item["gps_scanned"] = True
+                gps_changed = True
+
+            try:
+                rel_safe = p.relative_to(SAFE_STORAGE_DIR)
+                item["web_path"] = str(rel_safe).replace(chr(92), "/")
+            except ValueError:
+                try:
+                    rel_base = p.relative_to(BASE_DIR)
+                    item["web_path"] = str(rel_base).replace(chr(92), "/")
+                except ValueError:
+                    item["web_path"] = p.name
+        except Exception:
+            continue
+
+    if gps_changed:
+        try:
+            meta_path = Path(META_LOG)
+            tmp_path = meta_path.with_suffix(meta_path.suffix + ".tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                for val in metadata_cache._cache.values():
+                    f.write(json.dumps(val, ensure_ascii=False) + "\n")
+            os.replace(tmp_path, meta_path)
+        except Exception:
+            pass
+
+    headers = {
+        "X-Total-Count": str(total),
+        "X-Offset": str(offset),
+        "X-Limit": str(limit) if limit is not None else str(total)
+    }
+
+    return JSONResponse(content=page_items, headers=headers)
 
 @app.get("/api/items/{item_id}/info")
 async def get_item_info(item_id: str, x_device_token: str = Header(...)):
@@ -1136,86 +1268,20 @@ async def get_thumbnail(
         thumb_path_jpg = CACHE_DIR / f"{item_id}.jpg"
         
         if thumb_path_webp.exists():
-            return FileResponse(thumb_path_webp)
+            return FileResponse(thumb_path_webp, headers={"Cache-Control": "private, max-age=86400"})
         if thumb_path_jpg.exists():
-            return FileResponse(thumb_path_jpg)
+            return FileResponse(thumb_path_jpg, headers={"Cache-Control": "private, max-age=86400"})
             
-        print(f"[THUMB_DEBUG] Generating new thumbnail for: {item_id}")
-        
-        # 3. Maintenance probability
-        import random
-        if random.random() < 0.02:
-            background_tasks.add_task(maintain_cache, CACHE_DIR)
-
-        # 4. Generation with Semaphore (CPU control)
+        # Generación reutilizable (tarea 32): la misma que usa la
+        # pre-generación tras subida y el worker de arranque, en hilo
+        # para no bloquear el bucle y con semáforo de CPU.
         async with thumb_semaphore:
-            # Re-verify after waiting in case another thread generated it
-            if thumb_path_webp.exists(): return FileResponse(thumb_path_webp)
-            if thumb_path_jpg.exists(): return FileResponse(thumb_path_jpg)
-                
-            import subprocess
-            img_exts = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif"}
-            vid_exts = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
-            ext = orig_path.suffix.lower()
-            
-            is_img = ext in img_exts
-            is_vid = ext in vid_exts
-            
-            # Fallback for unrecognized or missing extensions (e.g. from Android uploads)
-            if not is_img and not is_vid:
-                # 1. Try opening as a PIL image
-                try:
-                    with PILImage.open(orig_path) as test_img:
-                        is_img = True
-                except Exception:
-                    pass
-                
-                # 2. If it's not a valid image, try to run ffmpeg to see if it can extract a frame
-                if not is_img:
-                    tmp_test = CACHE_DIR / f"{item_id}.test.jpg"
-                    try:
-                        cmd = ["ffmpeg", "-y", "-i", str(orig_path), "-ss", "00:00:01", "-vframes", "1", "-q:v", "4", str(tmp_test)]
-                        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-                        if tmp_test.exists():
-                            is_vid = True
-                            tmp_test.unlink()
-                    except Exception:
-                        if tmp_test.exists():
-                            tmp_test.unlink()
-            
-            try:
-                if is_img:
-                    with PILImage.open(orig_path) as img:
-                        img = ImageOps.exif_transpose(img)
-                        if img.mode in ("RGBA", "P"): img = img.convert("RGB")
-                        img.thumbnail((300, 300)) 
-                        try:
-                            img.save(thumb_path_webp, "WEBP", quality=70)
-                            return FileResponse(thumb_path_webp)
-                        except Exception:
-                            # Fallback to JPEG if WEBP fails (missing encoder on the system)
-                            img.save(thumb_path_jpg, "JPEG", quality=75)
-                            return FileResponse(thumb_path_jpg)
-                            
-                elif is_vid:
-                    tmp_jpg = CACHE_DIR / f"{item_id}.tmp.jpg"
-                    cmd = ["ffmpeg", "-y", "-i", str(orig_path), "-ss", "00:00:01", "-vframes", "1", "-q:v", "4", str(tmp_jpg)]
-                    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-                    if tmp_jpg.exists():
-                        with PILImage.open(tmp_jpg) as img:
-                            img = ImageOps.exif_transpose(img)
-                            img.thumbnail((300, 300))
-                            try:
-                                img.save(thumb_path_webp, "WEBP", quality=70)
-                                tmp_jpg.unlink()
-                                return FileResponse(thumb_path_webp)
-                            except Exception:
-                                img.save(thumb_path_jpg, "JPEG", quality=75)
-                                tmp_jpg.unlink()
-                                return FileResponse(thumb_path_jpg)
-            except Exception as gen_err:
-                print(f"[THUMB_GEN_ERROR] Critical failure generating thumbnail for {item_id}: {gen_err}")
-                            
+            thumb_path = await asyncio.to_thread(
+                _generate_thumbnail, item_id, orig_path)
+        if thumb_path is not None:
+            return FileResponse(
+                thumb_path,
+                headers={"Cache-Control": "private, max-age=86400"})
         raise HTTPException(status_code=404, detail="Thumbnail could not be generated")
     except HTTPException as he:
         raise he
@@ -1237,6 +1303,7 @@ async def get_media_file(path: str, x_device_token: Optional[str] = Header(None)
 
 @app.post("/api/upload")
 async def upload_file(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...), 
     context: str = Form("root"),
     original_date: Optional[str] = Form(None),
@@ -1318,6 +1385,7 @@ async def upload_file(
 
         # Sync RAM Cache
         metadata_cache.update(item)
+        background_tasks.add_task(_pre_generate_one, item["id"])
 
         update_folder_meta(context)
             
@@ -1434,6 +1502,7 @@ async def upload_chunk(
 @app.post("/api/upload/chunk/complete")
 async def complete_chunk_upload(
     req: ChunkCompleteRequest,
+    background_tasks: BackgroundTasks,
     x_device_token: str = Header(...)
 ):
     """Verifies and assembles all uploaded chunks into the final destination file."""
@@ -1515,6 +1584,7 @@ async def complete_chunk_upload(
             f.write(json.dumps(item) + "\n")
 
         metadata_cache.update(item)
+        background_tasks.add_task(_pre_generate_one, item["id"])
         update_folder_meta(context)
         log_audit("UPLOAD_CHUNKED", file_path, device)
         
