@@ -10,7 +10,6 @@ from typing import List, Dict, Any, Optional
 import psutil
 from fastapi import FastAPI, HTTPException, Body, Header, UploadFile, File, Form, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 import io
@@ -178,6 +177,24 @@ async def verify_device(x_device_token: Optional[str] = Header(None)):
     if not x_device_token or not auth.is_token_valid(x_device_token):
         raise HTTPException(status_code=401, detail="Unauthorized: Device not linked")
     return x_device_token
+
+def _require_device(token: Optional[str]) -> dict:
+    """Dispositivo vinculado válido o 401 (tarea 31)."""
+    device = auth.get_device_info(token) if token else None
+    if not device:
+        raise HTTPException(status_code=401,
+                            detail="Dispositivo no autorizado")
+    return device
+
+
+def _require_admin(token: Optional[str]) -> dict:
+    """Como _require_device, exigiendo además rol admin (403)."""
+    device = _require_device(token)
+    if device.get("role") != "admin":
+        raise HTTPException(status_code=403,
+                            detail="Se requiere rol de administrador")
+    return device
+
 
 def log_audit(action: str, path: Path, device_info: dict):
     """Records an action to the audit log."""
@@ -831,8 +848,10 @@ async def update_item_gps(item_id: str, data: LocationUpdate, x_device_token: st
     return {"status": "success", "gps": item_meta["gps"]}
 
 @app.get("/api/system/status")
-async def get_system_status():
-    """Returns disk usage, RAM, and CPU info."""
+async def get_system_status(x_device_token: Optional[str] = Header(None)):
+    """Returns disk usage, RAM, and CPU info. Requires a linked device;
+    the storage path is only disclosed to admins (tarea 31)."""
+    device = _require_device(x_device_token)
     try:
         # Disk usage for the storage directory
         # If it doesn't exist, use the directory containing it
@@ -871,7 +890,8 @@ async def get_system_status():
             "vault": {
                 "file_count": file_count,
                 "total_size": total_size,
-                "storage_path": str(STORAGE_DIR)
+                **({"storage_path": str(STORAGE_DIR)}
+                   if device.get("role") == "admin" else {})
             },
             "status": "healthy"
         }
@@ -879,22 +899,39 @@ async def get_system_status():
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/system/logs")
-async def get_logs(lines: int = 50):
-    """Returns the last N lines of the metadata log or system logs."""
-    # For now, we return the metadata log as activity log
+async def get_logs(lines: int = 50,
+                   x_device_token: Optional[str] = Header(None)):
+    """Returns the last N lines of the metadata log. Admin only: the
+    log carries activity and locations (tarea 31)."""
+    _require_admin(x_device_token)
+    lines = max(1, min(lines, 500))
     if not META_LOG.exists():
         return []
-    
+
     try:
-        with open(META_LOG, "r", encoding="utf-8") as f:
-            content = f.readlines()
-            return [json.loads(line) for line in content[-lines:] if line.strip()]
+        raw_lines = [
+            line
+            for line in META_LOG.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        return [json.loads(line) for line in raw_lines[-lines:]]
     except Exception as e:
         return [{"error": str(e)}]
 
+_ALLOWED_CONFIG_KEYS = {
+    "STORAGE_DIR",
+    "API_PORT",
+    "ALLOW_COMPRESSED_PHOTOS",
+    "ENABLE_REMOTE_ACCESS",
+}
+_BOOL_CONFIG_KEYS = {"ALLOW_COMPRESSED_PHOTOS", "ENABLE_REMOTE_ACCESS"}
+
+
 @app.get("/api/config")
-async def get_config():
-    """Returns the current relevant environment variables."""
+async def get_config(x_device_token: Optional[str] = Header(None)):
+    """Returns the current relevant environment variables. Admin only
+    (tarea 31)."""
+    _require_admin(x_device_token)
     return {
         "STORAGE_DIR": os.getenv("STORAGE_DIR", ""),
         "API_PORT": os.getenv("API_PORT", "8000"),
@@ -903,13 +940,44 @@ async def get_config():
     }
 
 @app.post("/api/config")
-async def update_config(update: ConfigUpdate):
-    """Updates a value in the .env file."""
+async def update_config(update: ConfigUpdate,
+                        x_device_token: Optional[str] = Header(None)):
+    """Updates a value in the .env file. Admin only and limited to an
+    allowlist of keys with validated values (tarea 31): arbitrary keys
+    could inject tokens or URLs into the process environment."""
+    _require_admin(x_device_token)
+    key = update.key
+    value = update.value
+
+    if key not in _ALLOWED_CONFIG_KEYS:
+        raise HTTPException(status_code=400,
+                            detail=f"Clave no permitida: {key}")
+
+    if key == "API_PORT":
+        if not (value.isascii() and value.isdigit()
+                and 1 <= int(value) <= 65535):
+            raise HTTPException(
+                status_code=400,
+                detail="API_PORT debe ser un entero entre 1 y 65535")
+    elif key in _BOOL_CONFIG_KEYS:
+        if value not in ("true", "false"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{key} debe ser 'true' o 'false'")
+    elif key == "STORAGE_DIR":
+        if not value.strip() or "\n" in value or "\r" in value:
+            raise HTTPException(
+                status_code=400,
+                detail="STORAGE_DIR no puede estar vacío ni contener "
+                       "saltos de línea")
+
     try:
-        set_key(str(ENV_PATH), update.key, update.value)
+        set_key(str(ENV_PATH), key, value)
         # Update current process environment
-        os.environ[update.key] = update.value
-        return {"status": "success", "message": f"Updated {update.key}"}
+        os.environ[key] = value
+        return {"status": "success", "message": f"Updated {key}"}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1007,6 +1075,31 @@ async def get_pairing_qr():
 
 # --- MEDIA & UPLOAD ---
 
+_BLOCKED_MEDIA_NAMES = {"metadata.jsonl", "audit.log"}
+
+
+def _resolve_media_path(path: str) -> Optional[Path]:
+    """Ruta de media segura (tarea 31): solo dentro de SAFE_STORAGE_DIR,
+    sin partes ocultas (.vault/.cache/.upload_chunks) ni ficheros
+    internos. Antes también se aceptaba BASE_DIR, lo que permitía leer
+    el .env o el código con cualquier token de dispositivo."""
+    if not path or "\x00" in path:
+        return None
+    try:
+        base = SAFE_STORAGE_DIR.resolve()
+        target = (base / path).resolve()
+        rel = target.relative_to(base)
+    except (ValueError, OSError, RuntimeError):
+        return None
+    if not rel.parts or any(part.startswith(".") for part in rel.parts):
+        return None
+    if target.name in _BLOCKED_MEDIA_NAMES:
+        return None
+    if not target.is_file():
+        return None
+    return target
+
+
 @app.get("/api/media/thumbnail/{item_id}")
 async def get_thumbnail(
     item_id: str, 
@@ -1015,12 +1108,18 @@ async def get_thumbnail(
     token: Optional[str] = Query(None)
 ):
     """Returns a cached or generated thumbnail for an image (optimized WebP)."""
+    # Auth required (tarea 31): header or ?token= for <img>/<video>
+    # clients that cannot set headers. Before, validation was
+    # optional and its result ignored, so thumbnails were public.
+    device = _require_device(x_device_token or token)
+    if device.get("role") != "admin":
+        item = metadata_cache.get_item(item_id)
+        if item is not None:
+            allowed = device.get("allowed_folders", [])
+            if "*" not in allowed and item.get("context", "root") not in allowed:
+                raise HTTPException(status_code=403,
+                                    detail="Acceso denegado")
     try:
-        # Security validation (optional for thumbnails, but recommended)
-        auth_token = x_device_token or token
-        if auth_token:
-            auth.get_device_info(auth_token) # Validate that the device exists
-            
         # 1. Instant RAM search
         saved_path_str = metadata_cache.get_path(item_id)
         if not saved_path_str:
@@ -1126,54 +1225,15 @@ async def get_thumbnail(
     
 @app.get("/api/media/file/{path:path}")
 async def get_media_file(path: str, x_device_token: Optional[str] = Header(None), token: Optional[str] = Query(None)):
-    """Serves a media file with device token validation (via header or query parameter)."""
-    auth_token = x_device_token or token
-    if not auth_token:
-        raise HTTPException(status_code=401, detail="Token not provided")
-        
-    device = auth.get_device_info(auth_token)
-    if not device:
-        raise HTTPException(status_code=401, detail="Invalid token")
-        
-    # Security Check and Path Resolution
-    try:
-        requested_path = Path(path)
-        # Try finding the file in SAFE_STORAGE_DIR first, then BASE_DIR
-        possible_paths = [
-            (SAFE_STORAGE_DIR / requested_path).resolve(),
-            (BASE_DIR / requested_path).resolve()
-        ]
-        
-        target_file = None
-        for p in possible_paths:
-            # Security: Ensure resolved path is inside one of the allowed directories
-            is_inside_storage = False
-            try:
-                p.relative_to(SAFE_STORAGE_DIR)
-                is_inside_storage = True
-            except ValueError:
-                pass
-                
-            is_inside_base = False
-            try:
-                p.relative_to(BASE_DIR)
-                is_inside_base = True
-            except ValueError:
-                pass
-                
-            if (is_inside_storage or is_inside_base) and p.exists() and p.is_file():
-                target_file = p
-                break
-        
-        if not target_file:
-            raise HTTPException(status_code=404, detail="File not found or access denied")
-            
-        return FileResponse(target_file)
-    except HTTPException as he:
-        raise he
-    except Exception as e:
-        print(f"[MEDIA_ERROR] {e}")
-        raise HTTPException(status_code=403, detail="Error accessing file")
+    """Serves a media file with device token validation (via header
+    or query parameter, for <img>/<video> compatibility). The path
+    must resolve inside the storage directory (tarea 31)."""
+    _require_device(x_device_token or token)
+    target_file = _resolve_media_path(path)
+    if not target_file:
+        raise HTTPException(status_code=404,
+                            detail="File not found or access denied")
+    return FileResponse(target_file)
 
 @app.post("/api/upload")
 async def upload_file(
@@ -1877,8 +1937,10 @@ async def batch_delete(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-# Serve media files
-app.mount("/api/media", StaticFiles(directory=str(BASE_DIR)), name="media")
+# No static mount under /api/media (tarea 31): it served the whole
+# project directory (including .env) without authentication. Media is
+# served only through the authenticated /api/media/file and
+# /api/media/thumbnail endpoints above.
 
 if __name__ == "__main__":
     import uvicorn

@@ -1757,82 +1757,129 @@ HTML_CONTENT = """
             }
         }
 
+        async function authHeaders() {
+            return {
+                'Content-Type': 'application/json',
+                'x-device-token': (typeof activeConnection !== 'undefined' && activeConnection && activeConnection.token) ? activeConnection.token : ''
+            };
+        }
+
         async function loadConfig() {
             try {
-                const response = await fetch('/api/config');
+                const headers = await authHeaders();
+                const response = await fetch('/api/config', { headers });
+                if (!response.ok) return;
                 const data = await response.json();
-                document.getElementById('input-STORAGE_DIR').value = data.STORAGE_DIR || '';
-                document.getElementById('input-ENABLE_REMOTE_ACCESS').checked = String(data.ENABLE_REMOTE_ACCESS).toLowerCase() === 'true';
-            } catch (e) {
-                console.error(e);
+                const storageInput = document.getElementById('input-STORAGE_DIR');
+                const remoteInput = document.getElementById('input-ENABLE_REMOTE_ACCESS');
+                if (storageInput && data.STORAGE_DIR !== undefined) storageInput.value = data.STORAGE_DIR;
+                if (remoteInput && data.ENABLE_REMOTE_ACCESS !== undefined) remoteInput.checked = String(data.ENABLE_REMOTE_ACCESS).toLowerCase() === 'true';
+            } catch (err) {
+                console.error(err);
             }
         }
 
         async function saveConfig() {
-            const btn = document.getElementById('save-btn');
-            const msg = document.getElementById('save-message');
-            btn.innerText = "Saving...";
-            btn.disabled = true;
-            
+            const saveBtn = document.getElementById('save-btn');
+            const saveMsg = document.getElementById('save-message');
+            const storageInput = document.getElementById('input-STORAGE_DIR');
+            const remoteInput = document.getElementById('input-ENABLE_REMOTE_ACCESS');
+
+            if (saveBtn) { saveBtn.innerText = 'Saving...'; saveBtn.disabled = true; }
+
             try {
-                const storageDir = document.getElementById('input-STORAGE_DIR').value.trim();
-                const enableRemote = document.getElementById('input-ENABLE_REMOTE_ACCESS').checked ? 'true' : 'false';
-                
-                await fetch('/api/config', {
+                const headers = await authHeaders();
+                const storageVal = storageInput ? storageInput.value.trim() : '';
+                const remoteVal = remoteInput && remoteInput.checked ? 'true' : 'false';
+
+                const res1 = await fetch('/api/config', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ key: 'STORAGE_DIR', value: storageDir })
+                    headers: headers,
+                    body: JSON.stringify({ key: 'STORAGE_DIR', value: storageVal })
                 });
-                await fetch('/api/config', {
+
+                const res2 = await fetch('/api/config', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ key: 'ENABLE_REMOTE_ACCESS', value: enableRemote })
+                    headers: headers,
+                    body: JSON.stringify({ key: 'ENABLE_REMOTE_ACCESS', value: remoteVal })
                 });
-                
-                addLog("[Config] Server config updated. Restart local server to apply some parameters.");
-                msg.style.display = 'block';
-                setTimeout(() => { msg.style.display = 'none'; }, 3000);
-            } catch(e) {
-                console.error(e);
+
+                if (res1.ok && res2.ok) {
+                    addLog('[Config] Server config updated. Restart local server to apply some parameters.');
+                    if (saveMsg) saveMsg.style.display = 'block';
+                    setTimeout(() => { if (saveMsg) saveMsg.style.display = 'none'; }, 3000);
+                } else {
+                    addLog('[Config] No se pudo actualizar la configuración (se requiere token de administrador).');
+                }
+            } catch (err) {
+                console.error(err);
+                addLog('[Config] Error de conexión al guardar la configuración.');
             } finally {
-                btn.innerText = "Save Changes";
-                btn.disabled = false;
+                if (saveBtn) { saveBtn.innerText = 'Save Changes'; saveBtn.disabled = false; }
             }
         }
 
         async function updateStats() {
             try {
-                const response = await fetch('/api/system/status');
+                const headers = await authHeaders();
+                const response = await fetch('/api/system/status', { headers });
+                if (!response.ok) return;
                 const data = await response.json();
-                
-                document.getElementById('disk-text').innerText = Math.round(data.disk.percent) + '%';
-                document.getElementById('disk-bar').style.width = data.disk.percent + '%';
-                
-                document.getElementById('cpu-text').innerText = Math.round(data.cpu.percent) + '%';
-                document.getElementById('cpu-bar').style.width = data.cpu.percent + '%';
-                
-                document.getElementById('ram-text').innerText = Math.round(data.ram.percent) + '%';
-                document.getElementById('ram-bar').style.width = data.ram.percent + '%';
-            } catch (e) {}
+
+                if (data.disk) {
+                    const diskText = document.getElementById('disk-text');
+                    const diskBar = document.getElementById('disk-bar');
+                    if (diskText) diskText.innerText = Math.round(data.disk.percent) + '%';
+                    if (diskBar) diskBar.style.width = `${data.disk.percent}%`;
+                }
+
+                if (data.cpu) {
+                    const cpuText = document.getElementById('cpu-text');
+                    const cpuBar = document.getElementById('cpu-bar');
+                    if (cpuText) cpuText.innerText = Math.round(data.cpu.percent) + '%';
+                    if (cpuBar) cpuBar.style.width = `${data.cpu.percent}%`;
+                }
+
+                if (data.ram) {
+                    const ramText = document.getElementById('ram-text');
+                    const ramBar = document.getElementById('ram-bar');
+                    if (ramText) ramText.innerText = Math.round(data.ram.percent) + '%';
+                    if (ramBar) ramBar.style.width = `${data.ram.percent}%`;
+                }
+            } catch (err) {
+                console.error(err);
+            }
         }
 
         async function fetchLogs() {
             try {
-                const response = await fetch('/api/system/logs');
-                if (response.ok) {
-                    const data = await response.json();
-                    const container = document.getElementById('log-container');
-                    container.innerHTML = "";
-                    data.logs.forEach(line => {
-                        const div = document.createElement('div');
-                        div.innerText = line;
-                        container.appendChild(div);
-                    });
-                    container.scrollTop = container.scrollHeight;
-                }
-            } catch (e) {}
-        }
+                const headers = await authHeaders();
+                const response = await fetch('/api/system/logs', { headers });
+                if (!response.ok) return;
+                const data = await response.json();
 
+                let logsArray = [];
+                if (Array.isArray(data)) {
+                    logsArray = data;
+                } else if (data && Array.isArray(data.logs)) {
+                    logsArray = data.logs;
+                }
+
+                const logContainer = document.getElementById('log-container');
+                if (!logContainer) return;
+
+                logContainer.innerHTML = '';
+                logsArray.forEach(item => {
+                    const div = document.createElement('div');
+                    div.innerText = typeof item === 'object' ? JSON.stringify(item) : String(item);
+                    logContainer.appendChild(div);
+                });
+
+                logContainer.scrollTop = logContainer.scrollHeight;
+            } catch (err) {
+                console.error(err);
+            }
+        }
         // Vault Client Gallery explorer functions
         async function loadGalleryData() {
             if (!activeConnection) return;
