@@ -1,81 +1,114 @@
-import paramiko
+"""
+Script de despliegue para Raspberry Pi (vault_ingestor).
+Uso mediante variables de entorno obligatorias:
+  - VAULT_DEPLOY_HOST: Dirección IP o hostname de la Pi
+  - VAULT_DEPLOY_USER: Usuario SSH
+  - VAULT_DEPLOY_PASSWORD: Contraseña SSH
+  - VAULT_DEPLOY_PORT: Puerto SSH opcional (por defecto 22)
+
+Nota de seguridad: La contraseña antigua que estuvo hardcodeada en el repositorio
+debe ser rotada inmediatamente ya que permanece en el historial de Git.
+"""
+
 import os
+import sys
+
 
 def deploy():
-    hostname = '192.168.1.148'
-    username = 'hiteboar'
-    password = 'Barcallampo13'
-    
-    # Files to upload
-    files_to_upload = [
-        ('api/main.py', 'api/main.py'),
-        ('version_desktop/console_ui.py', 'version_desktop/console_ui.py')
-    ]
-    
-    print(f"Connecting to {hostname}...")
-    ssh = paramiko.SSHClient()
-    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    
+    host = os.getenv("VAULT_DEPLOY_HOST")
+    user = os.getenv("VAULT_DEPLOY_USER")
+    password = os.getenv("VAULT_DEPLOY_PASSWORD")
+    port_str = os.getenv("VAULT_DEPLOY_PORT", "22")
+
+    missing = [var for var, val in [
+        ("VAULT_DEPLOY_HOST", host),
+        ("VAULT_DEPLOY_USER", user),
+        ("VAULT_DEPLOY_PASSWORD", password)
+    ] if not val]
+
+    if missing:
+        print(f"Error: Faltan las siguientes variables de entorno obligatorias: {', '.join(missing)}")
+        sys.exit(1)
+
     try:
-        ssh.connect(hostname, username=username, password=password, timeout=10)
-        print("Connected successfully!")
-        
-        # Find project directory
-        print("Searching for project directory...")
-        stdin, stdout, stderr = ssh.exec_command('find ~ -maxdepth 3 -name "vault_ingestor" -type d | head -n 1')
-        project_dir = stdout.read().decode('utf-8').strip()
-        
-        if not project_dir:
-            # Maybe inside another vault_ingestor?
-            stdin, stdout, stderr = ssh.exec_command('find ~ -maxdepth 4 -name "api" -type d | grep vault_ingestor | head -n 1')
-            api_dir = stdout.read().decode('utf-8').strip()
-            if api_dir:
-                project_dir = os.path.dirname(api_dir)
-                
-        if not project_dir:
-            print("ERROR: Could not find vault_ingestor directory on the remote machine.")
-            return
-            
-        print(f"Project directory found at: {project_dir}")
-        
-        # SFTP transfer
+        port = int(port_str)
+        if not (1 <= port <= 65535):
+            raise ValueError()
+    except ValueError:
+        print("Error: El puerto VAULT_DEPLOY_PORT debe ser un número entero válido entre 1 y 65535.")
+        sys.exit(1)
+
+    import paramiko  # solo hace falta para desplegar de verdad
+
+    ssh = paramiko.SSHClient()
+    ssh.load_system_host_keys()
+    ssh.set_missing_host_key_policy(paramiko.RejectPolicy())
+
+    sftp = None
+    try:
+        try:
+            ssh.connect(host, port=port, username=user, password=password)
+        except paramiko.SSHException as e:
+            if "No host key for" in str(e) or "unknown host" in str(e).lower():
+                print("Error: La clave de host no se encuentra en known_hosts. Verifique y añada la clave de la Pi a known_hosts antes de desplegar.")
+            else:
+                print(f"Error de conexión SSH: {e}")
+            sys.exit(1)
+
         sftp = ssh.open_sftp()
-        for local_path, remote_rel_path in files_to_upload:
-            remote_path = f"{project_dir}/{remote_rel_path}"
-            print(f"Uploading {local_path} to {remote_path}...")
-            
-            # Ensure remote directory exists
-            remote_dir = os.path.dirname(remote_path)
-            ssh.exec_command(f'mkdir -p {remote_dir}')
-            
+
+        files_to_upload = [
+            ("api/main.py", "api/main.py"),
+            ("version_desktop/console_ui.py", "version_desktop/console_ui.py")
+        ]
+
+        find_cmd = "find ~ -maxdepth 3 -name vault_ingestor -type d | head -n 1"
+        stdin, stdout, stderr = ssh.exec_command(find_cmd)
+        proj_dir = stdout.read().decode().strip()
+
+        if not proj_dir:
+            fallback_cmd = ("find ~ -maxdepth 4 -name api -type d "
+                        "| grep vault_ingestor | head -n 1")
+            stdin, stdout, stderr = ssh.exec_command(fallback_cmd)
+            api_path = stdout.read().decode().strip()
+            if api_path:
+                proj_dir = api_path.rsplit('/', 1)[0]
+
+        if not proj_dir:
+            print("Error: No se pudo localizar el directorio del proyecto vault_ingestor en la Pi.")
+            sys.exit(1)
+
+        for local_path, rel_remote_path in files_to_upload:
+            if not os.path.exists(local_path):
+                print(f"Aviso: Fichero local no encontrado {local_path}, omitiendo.")
+                continue
+            remote_path = f"{proj_dir}/{rel_remote_path}"
+            remote_dir = remote_path.rsplit('/', 1)[0]
+            ssh.exec_command(f"mkdir -p '{remote_dir}'")
             sftp.put(local_path, remote_path)
-            print("Upload complete.")
-        sftp.close()
-        
-        # Restart the server
-        print("Finding and restarting python process...")
-        # Check if there's a systemd service
-        stdin, stdout, stderr = ssh.exec_command('systemctl list-units --type=service | grep vault')
-        services = stdout.read().decode('utf-8')
-        
-        if 'vault' in services:
-            service_name = services.strip().split()[0]
-            print(f"Restarting systemd service: {service_name}")
-            ssh.exec_command(f'sudo systemctl restart {service_name}')
+            print(f"Subido {local_path} -> {remote_path}")
+
+        _, stdout, _ = ssh.exec_command("systemctl list-units --type=service | grep vault")
+        service_output = stdout.read().decode().strip()
+
+        if service_output:
+            service_name = service_output.split()[0]
+            print(f"Reiniciando servicio systemd: {service_name}")
+            ssh.exec_command(f"sudo systemctl restart {service_name}")
         else:
-            # Fallback to killing python process
-            print("No systemd service found, killing running python processes matching vault_ingestor...")
+            print("No se encontró servicio systemd para vault. Aplicando reinicio manual con pkill.")
             ssh.exec_command("pkill -f 'uvicorn api.main:app'")
             ssh.exec_command("pkill -f 'console_ui.py'")
-            
-            print("If the server was running in a screen/tmux or systemd, you might need to restart it manually.")
-            
-        print("Done! Updates deployed to Raspberry Pi.")
-        
+
+        print("Despliegue completado con éxito.")
+
     except Exception as e:
-        print(f"Deployment failed: {e}")
+        print(f"Error durante el despliegue: {e}")
+        sys.exit(1)
     finally:
+        if sftp:
+            sftp.close()
         ssh.close()
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     deploy()
