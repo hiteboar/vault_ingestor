@@ -2455,6 +2455,12 @@ const getMapHtml = () => `
 </html>
 `;
 
+export function tieneGpsValido(item) {
+    const g = item?.gps;
+    return !!g && Number.isFinite(g.lat) && Number.isFinite(g.lon) &&
+        g.lat >= -90 && g.lat <= 90 && g.lon >= -180 && g.lon <= 180;
+}
+
 export function Thumbnail({ item, onPress, onLongPress, customWidth, showContextTag, selectionMode, isSelected }) {
     const [src, setSrc] = useState(null);
     const [failed, setFailed] = useState(false);
@@ -2462,6 +2468,12 @@ export function Thumbnail({ item, onPress, onLongPress, customWidth, showContext
     const name = item?.name || 'archivo';
     const ext = name.split('.').pop().toLowerCase();
     const isVideo = ['mp4', 'mov', 'm4v', 'avi', 'mkv', 'webm'].includes(ext);
+    const mostrarGps = !isVideo && tieneGpsValido(item);
+    const gpsBadge = mostrarGps ? (
+        <View style={styles.gpsBadge} pointerEvents="none" accessibilityLabel="Con ubicación GPS">
+            <MaterialCommunityIcons name="map-marker" size={13} color="#38bdf8" />
+        </View>
+    ) : null;
 
     useEffect(() => {
         api.getThumbUrl(item)
@@ -2487,6 +2499,7 @@ export function Thumbnail({ item, onPress, onLongPress, customWidth, showContext
                     <Text style={styles.fileIcon}>{isVideo ? '🎬' : '📄'}</Text>
                     <Text style={styles.fileNameText} numberOfLines={2}>{item.name}</Text>
                 </View>
+                {gpsBadge}
                 {isSelected && (
                     <View style={styles.selectedOverlay}>
                         <MaterialCommunityIcons name="check-circle" size={24} color="#3b82f6" />
@@ -2505,8 +2518,9 @@ export function Thumbnail({ item, onPress, onLongPress, customWidth, showContext
                 onError={() => setFailed(true)}
             />
             {renderOverlay()}
+            {gpsBadge}
             {showContextTag && (
-                <View style={styles.contextTag}>
+                <View style={[styles.contextTag, mostrarGps && { top: 28 }]}>
                     <Text style={styles.contextTagText} numberOfLines={1}>{item.context}</Text>
                 </View>
             )}
@@ -2554,6 +2568,7 @@ const styles = StyleSheet.create({
   gallery: { padding: 2, paddingBottom: 100 },
   imageContainer: { margin: 2, width: ITEM_WIDTH, height: ITEM_WIDTH, borderRadius: 8, overflow: 'hidden', backgroundColor: '#1e293b' },
   thumbnail: { width: '100%', height: '100%' },
+  gpsBadge: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(15,23,42,0.75)', borderRadius: 10, padding: 3, zIndex: 3 },
   statsContainer: { padding: 20, gap: 15 },
   statCard: { backgroundColor: '#1e293b', padding: 20, borderRadius: 16, borderWidth: 1, borderColor: '#334155' },
   statLabel: { color: '#94a3b8', fontSize: 14, textTransform: 'uppercase', fontWeight: 'bold', marginBottom: 5 },

@@ -2027,10 +2027,13 @@ HTML_CONTENT = """
                 `;
             }
 
+            const hasGps = isImage && item.gps && Number.isFinite(item.gps.lat) && Number.isFinite(item.gps.lon) && item.gps.lat >= -90 && item.gps.lat <= 90 && item.gps.lon >= -180 && item.gps.lon <= 180;
+            const gpsBadgeHtml = hasGps ? '<div class="absolute top-3 right-3 z-10 pointer-events-none bg-slate-950/75 rounded-full p-1 text-sky-400 shadow" title="Con ubicación GPS"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg></div>' : '';
+
             let contextBadgeHtml = "";
             if (selectedFolder === 'root' && item.context && item.context !== 'root' && item.context !== 'default') {
                 contextBadgeHtml = `
-                    <div class="absolute top-3 right-3 z-10 px-2 py-0.5 bg-slate-950/80 backdrop-blur-md border border-white/10 rounded-full text-[9px] font-bold text-blue-400 tracking-wide uppercase select-none pointer-events-none shadow-md">
+                    <div class="absolute ${hasGps ? 'top-11' : 'top-3'} right-3 z-10 px-2 py-0.5 bg-slate-950/80 backdrop-blur-md border border-white/10 rounded-full text-[9px] font-bold text-blue-400 tracking-wide uppercase select-none pointer-events-none shadow-md">
                         ${item.context}
                     </div>
                 `;
@@ -2039,6 +2042,7 @@ HTML_CONTENT = """
             itemDiv.innerHTML = `
                 <div class="w-full flex-1 overflow-hidden relative bg-black/20">
                     ${checkboxHtml}
+                    ${gpsBadgeHtml}
                     ${contextBadgeHtml}
                     ${mediaBlock}
                 </div>
