@@ -145,6 +145,7 @@ function MainApp() {
   const [updateModalVisible, setUpdateModalVisible] = useState(false);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
+  const installingRef = React.useRef(false);
   const [updateDownloadState, setUpdateDownloadState] = useState({
     downloading: false,
     percent: 0,
@@ -185,33 +186,60 @@ function MainApp() {
   };
 
   const handleInstallUpdate = async (uriToInstall) => {
+    if (installingRef.current) return;
     const targetUri = uriToInstall || updateDownloadState.downloadedUri;
     if (!targetUri) {
       Alert.alert('Error', 'No se ha encontrado el archivo descargado. Vuelve a descargarlo.');
       return;
     }
 
+    installingRef.current = true;
     setIsInstalling(true);
+    // Cerrar el modal antes de lanzar el instalador: si queda abierto,
+    // la pantalla de Android puede quedar detrás y parecer que el
+    // botón «Instalar ahora» no reacciona. downloadedUri se conserva
+    // para reintentar reabriendo el modal.
+    setUpdateModalVisible(false);
     try {
-      await updater.installApk(targetUri);
+      const resultado = await updater.installApk(targetUri);
+      if (resultado && resultado.resultCode === 0) {
+        // El instalador se mostró y el usuario canceló: reabrir el
+        // modal para poder reintentar con «Instalar ahora».
+        setUpdateModalVisible(true);
+      }
     } catch (err) {
       console.error('Error al intentar instalar actualización:', err);
       Alert.alert(
         'Instalación de actualización',
         `No se pudo abrir el instalador automáticamente (${err.message || 'Fallo desconocido'}).\n\nSi es la primera vez, asegúrate de activar "Instalar aplicaciones desconocidas" para Vault Mobile en los Ajustes del sistema.`,
         [
-          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Cancelar', style: 'cancel', onPress: () => setUpdateModalVisible(true) },
           {
             text: 'Abrir Ajustes',
-            onPress: () => updater.openInstallPermissionSettings(),
+            onPress: async () => {
+              try {
+                await updater.openInstallPermissionSettings();
+                setUpdateModalVisible(true);
+              } catch (settingsErr) {
+                Alert.alert('Error', settingsErr.message || 'No se pudo abrir Ajustes.');
+              }
+            },
           },
           {
             text: 'Abrir con otra app',
-            onPress: () => updater.shareApk(targetUri),
+            onPress: async () => {
+              try {
+                await updater.shareApk(targetUri);
+                setUpdateModalVisible(true);
+              } catch (shareErr) {
+                Alert.alert('Error', shareErr.message || 'No se pudo abrir el APK con otra app.');
+              }
+            },
           },
         ]
       );
     } finally {
+      installingRef.current = false;
       setIsInstalling(false);
     }
   };
@@ -239,7 +267,7 @@ function MainApp() {
           downloadedBytes: progress.downloadedBytes,
           totalBytes: progress.totalBytes || prev.totalBytes,
         }));
-      });
+      }, updateInfo.apkSize || 0);
 
       setUpdateDownloadState(prev => ({
         ...prev,
