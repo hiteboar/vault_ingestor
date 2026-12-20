@@ -55,11 +55,31 @@ export const fetchStatus = async () => {
     return resp.data;
 };
 
-export const fetchItems = async () => {
-    const client = await getClient();
-    if (!client) throw new Error('Not connected');
-    const resp = await client.get('/api/items');
-    return resp.data;
+export const fetchItems = async (limit, offset) => {
+  const client = await getClient();
+  if (!client) throw new Error('Not connected');
+  const config = {};
+  if (limit !== undefined) {
+    config.params = { limit, offset: offset || 0 };
+  }
+  const resp = await client.get('/api/items', config);
+  return resp.data;
+};
+
+export const fetchItemsPage = async (limit = 100, offset = 0) => {
+  const client = await getClient();
+  if (!client) throw new Error('Not connected');
+  const resp = await client.get('/api/items', {
+    params: { limit, offset }
+  });
+  const totalHeader = resp.headers['x-total-count'];
+  const total = totalHeader !== undefined ? Number(totalHeader) : resp.data.length;
+  return {
+    items: resp.data,
+    total,
+    offset,
+    limit
+  };
 };
 
 export const fetchFoldersMeta = async () => {
