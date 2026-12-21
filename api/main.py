@@ -1499,6 +1499,47 @@ async def upload_chunk(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error saving chunk: {e}")
 
+@app.post("/api/upload/chunk/status")
+async def chunk_upload_status(
+    req: ChunkCompleteRequest,
+    x_device_token: str = Header(...),
+):
+    """Tarea 43: trozos ya recibidos de una sesion, para reanudar un video
+    grande sin empezar de cero. Solo cuentan trozos con el tamano esperado;
+    uno truncado se vuelve a subir."""
+    device = auth.get_device_info(x_device_token)
+    if not device:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    # upload_id es token_hex del servidor; nada de rutas arbitrarias.
+    if not req.upload_id or any(c not in "0123456789abcdef" for c in req.upload_id):
+        raise HTTPException(status_code=400, detail="Invalid upload_id")
+    session_dir = CHUNKS_DIR / req.upload_id
+    session_file = session_dir / "session.json"
+    if not session_dir.exists() or not session_file.exists():
+        raise HTTPException(status_code=404, detail="Upload session not found or expired")
+    with open(session_file, "r", encoding="utf-8") as f:
+        session_data = json.load(f)
+    total_size = session_data.get("total_size", 0)
+    chunk_size = session_data.get("chunk_size", 0)
+    total_chunks = session_data.get("total_chunks", 0)
+    received = []
+    for i in range(total_chunks):
+        chunk_file = session_dir / f"chunk_{i}"
+        if not chunk_file.exists():
+            continue
+        esperado = min(chunk_size, total_size - i * chunk_size) if chunk_size else 0
+        if esperado > 0 and chunk_file.stat().st_size == esperado:
+            received.append(i)
+    return {
+        "status": "ok",
+        "upload_id": req.upload_id,
+        "filename": session_data.get("filename"),
+        "total_size": total_size,
+        "chunk_size": chunk_size,
+        "total_chunks": total_chunks,
+        "received_chunks": received,
+    }
+
 @app.post("/api/upload/chunk/complete")
 async def complete_chunk_upload(
     req: ChunkCompleteRequest,

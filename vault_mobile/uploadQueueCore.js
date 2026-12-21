@@ -34,6 +34,12 @@ function createEntry(fields, now) {
     attempts: 0,
     error: null,
     nativeUploadId: null,
+    // Tarea 43: lote al que pertenece y sesion de trozos reanudable.
+    batchId: fields.batchId || null,
+    batchIndex: Number.isFinite(fields.batchIndex) ? fields.batchIndex : null,
+    batchTotal: Number.isFinite(fields.batchTotal) ? fields.batchTotal : null,
+    batchTotalBytes: Number.isFinite(fields.batchTotalBytes) ? fields.batchTotalBytes : 0,
+    chunkUploadId: fields.chunkUploadId || null,
     nextRetryAt: null,
     createdAt: ts,
     updatedAt: ts,
@@ -136,6 +142,57 @@ function applyManualRetry(entry, now) {
   };
 }
 
+// Tarea 43: progreso claro por archivo y por lote. Las entradas completadas
+// salen de la cola, asi que el lote se reconstruye con batchTotal/
+// batchTotalBytes guardados en cada entrada: hecho = total - lo que queda
+// en cola + lo ya subido del archivo en curso.
+function queueProgress(queue, progress) {
+  const entries = Array.isArray(queue) ? queue : [];
+  const current = entries.find((e) => e.status === 'uploading') || entries[0] || null;
+  const filePercent = progress && Number.isFinite(progress.percent)
+    ? Math.min(100, Math.max(0, Math.round(progress.percent))) : 0;
+  const loadedBytes = progress && Number.isFinite(progress.loadedBytes) ? progress.loadedBytes : 0;
+  let batchTotal = entries.length;
+  let batchDone = 0;
+  let overallPercent = filePercent;
+  let totalBytes = entries.reduce((s, e) => s + (e.size || 0), 0);
+  let doneBytes = loadedBytes;
+  if (current && current.batchId && current.batchTotal) {
+    const inBatch = entries.filter((e) => e.batchId === current.batchId);
+    batchTotal = current.batchTotal;
+    batchDone = Math.max(0, batchTotal - inBatch.length);
+    if (current.batchTotalBytes > 0) {
+      totalBytes = current.batchTotalBytes;
+      const remaining = inBatch.reduce((s, e) => s + (e.size || 0), 0);
+      doneBytes = Math.max(0, Math.min(totalBytes, totalBytes - remaining + loadedBytes));
+      overallPercent = totalBytes ? Math.round((doneBytes / totalBytes) * 100) : filePercent;
+    } else if (batchTotal > 0) {
+      overallPercent = Math.round(((batchDone + filePercent / 100) / batchTotal) * 100);
+    }
+  }
+  return {
+    currentName: current ? current.name : null,
+    currentIndex: current && Number.isFinite(current.batchIndex) ? current.batchIndex + 1 : null,
+    batchTotal,
+    batchDone,
+    remaining: entries.length,
+    failed: entries.filter((e) => e.status === 'failed').length,
+    filePercent,
+    overallPercent: Math.min(100, Math.max(0, overallPercent)),
+    loadedBytes,
+    doneBytes,
+    totalBytes,
+  };
+}
+
+// Trozos que faltan por subir dada la lista de recibidos del servidor.
+function missingChunks(totalChunks, received) {
+  const got = new Set(Array.isArray(received) ? received : []);
+  const missing = [];
+  for (let i = 0; i < totalChunks; i++) if (!got.has(i)) missing.push(i);
+  return missing;
+}
+
 function useBackgroundDirect(entry) {
   return !entry.size || entry.size <= BACKGROUND_DIRECT_MAX_BYTES;
 }
@@ -153,4 +210,6 @@ module.exports = {
   applyFailure,
   applyManualRetry,
   useBackgroundDirect,
+  queueProgress,
+  missingChunks,
 };
