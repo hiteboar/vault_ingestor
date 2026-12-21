@@ -67,7 +67,8 @@
           "savePhotosPermission": "Permitir a Vault guardar fotos.",
           "isAccessMediaLocationEnabled": true
         }
-      ]
+      ],
+      "./plugins/withSharingShortcuts"
     ],
     "owner": "raspi3202"
   }
