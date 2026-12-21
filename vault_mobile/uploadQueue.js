@@ -189,6 +189,8 @@ export const enqueueSharedFiles = async (files, folder) => {
         mimeType: file.mimeType,
         folder,
         originalDate: file.originalDate,
+        gpsLat: file.gpsLat,
+        gpsLon: file.gpsLon,
         size,
         batchId,
         batchIndex: index,
@@ -230,6 +232,8 @@ const uploadEntry = async (entry) => {
       onProgress,
       onCancel,
       {
+        gpsLat: entry.gpsLat,
+        gpsLon: entry.gpsLon,
         maxRetries: 3,
         notification: {
           enabled: true,
@@ -262,6 +266,8 @@ const uploadEntry = async (entry) => {
     onProgress,
     onCancel,
     {
+      gpsLat: entry.gpsLat,
+      gpsLon: entry.gpsLon,
       resumeUploadId: entry.chunkUploadId || null,
       onSession: (chunkUploadId) => {
         updateEntry(entry.id, (item) => ({ ...item, chunkUploadId, updatedAt: Date.now() }));

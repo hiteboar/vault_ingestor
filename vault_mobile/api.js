@@ -148,7 +148,7 @@ export const uploadFileChunked = async (uri, name, mimeType, folder, originalDat
             try { await FileSystem.deleteAsync(effectiveUri, { idempotent: true }); } catch (_) {}
         }
         // Fallback to direct upload if size cannot be determined
-        return uploadFileDirect(uri, name, mimeType, folder, originalDate, onProgressCallback, onCancelCallback);
+        return uploadFileDirect(uri, name, mimeType, folder, originalDate, onProgressCallback, onCancelCallback, options);
     }
 
     const totalChunks = Math.max(1, Math.ceil(totalSize / CHUNK_SIZE));
@@ -215,7 +215,9 @@ export const uploadFileChunked = async (uri, name, mimeType, folder, originalDat
                 chunk_size: CHUNK_SIZE,
                 total_chunks: totalChunks,
                 context: folder,
-                original_date: originalDate || null
+                original_date: originalDate || null,
+                gps_lat: options && options.gpsLat !== null && options.gpsLat !== undefined && Number.isFinite(Number(options.gpsLat)) && Number(options.gpsLat) >= -90 && Number(options.gpsLat) <= 90 ? Number(options.gpsLat) : null,
+                gps_lon: options && options.gpsLon !== null && options.gpsLon !== undefined && Number.isFinite(Number(options.gpsLon)) && Number(options.gpsLon) >= -180 && Number(options.gpsLon) <= 180 ? Number(options.gpsLon) : null
             })
         });
 
@@ -398,6 +400,9 @@ export const uploadFileDirect = async (uri, name, mimeType, folder, originalDate
     // Build query-string style parameters as form fields
     const parameters = { context: folder, filename: name };
     if (originalDate) parameters.original_date = originalDate;
+    // Tarea 44: GPS del Share Intent como respaldo si el EXIF no viaja.
+    if (options && options.gpsLat !== null && options.gpsLat !== undefined && Number.isFinite(Number(options.gpsLat)) && Number(options.gpsLat) >= -90 && Number(options.gpsLat) <= 90) { parameters.gps_lat = String(options.gpsLat); }
+    if (options && options.gpsLon !== null && options.gpsLon !== undefined && Number.isFinite(Number(options.gpsLon)) && Number(options.gpsLon) >= -180 && Number(options.gpsLon) <= 180) { parameters.gps_lon = String(options.gpsLon); }
 
     return new Promise((resolve, reject) => {
         let uploadId = null;

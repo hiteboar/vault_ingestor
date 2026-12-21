@@ -847,6 +847,8 @@ function MainApp() {
               mimeType,
               size: asset.fileSize || asset.size || 0,
               originalDate: asset.customDate || null,
+              gpsLat: asset.gpsLat ?? null,
+              gpsLon: asset.gpsLon ?? null,
           };
       });
 
@@ -2070,6 +2072,11 @@ function MainApp() {
                                                     {file.gpsLat != null && file.gpsLon != null && (
                                                         <Text style={{ color: '#38bdf8', fontSize: 10, marginTop: 1 }}>
                                                             📍 GPS: {file.gpsLat.toFixed(4)}, {file.gpsLon.toFixed(4)}
+                                                        </Text>
+                                                    )}
+                                                    {!file.contentDate && (file.gpsLat == null || file.gpsLon == null) && (
+                                                        <Text style={{ color: '#d97706', fontSize: 10, marginTop: 1 }}>
+                                                            Sin fecha ni ubicacion en el origen: se guardara con la fecha de subida.
                                                         </Text>
                                                     )}
                                                 </View>

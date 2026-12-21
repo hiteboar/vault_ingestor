@@ -182,6 +182,15 @@ def extract_timestamp(file_path: Path) -> str:
     except:
         return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+def _dms_to_decimal(dms, ref: str) -> float:
+    try:
+        vals = [float(v.num) / float(v.den) if hasattr(v, 'num') and hasattr(v, 'den') else float(v) for v in dms]
+        dec = vals[0] + vals[1]/60 + vals[2]/3600
+        return -dec if ref and ref.upper() in ['S', 'W'] else dec
+    except Exception as e:
+        print(f"[GPS_DMS_ERROR] Error parsing HEIC DMS {dms} Ref {ref}: {e}")
+        raise e
+
 def extract_gps(file_path: Path) -> Optional[dict]:
     """Extracts GPS coordinates (latitude, longitude) from an image or video."""
     ext = file_path.suffix.lower()
@@ -210,6 +219,22 @@ def extract_gps(file_path: Path) -> Optional[dict]:
                             return {"lat": lat, "lon": lon}
                         except Exception as e:
                             print(f"[GPS_PARSE_ERROR] Error parsing GPS coords: {e}")
+        elif ext in {".heic", ".heif"}:
+            if exifread is not None:
+                with open(file_path, "rb") as f:
+                    tags = exifread.process_file(f, details=False)
+                    lat_tag = tags.get("GPS GPSLatitude")
+                    lat_ref = tags.get("GPS GPSLatitudeRef")
+                    lon_tag = tags.get("GPS GPSLongitude")
+                    lon_ref = tags.get("GPS GPSLongitudeRef")
+                    if lat_tag and lon_tag:
+                        lat_vals = lat_tag.values
+                        lon_vals = lon_tag.values
+                        lat_ref_str = str(lat_ref.values) if lat_ref else "N"
+                        lon_ref_str = str(lon_ref.values) if lon_ref else "E"
+                        lat = _dms_to_decimal(lat_vals, lat_ref_str)
+                        lon = _dms_to_decimal(lon_vals, lon_ref_str)
+                        return {"lat": lat, "lon": lon}
         elif ext in {".mp4", ".mov", ".avi", ".mkv"}:
             import subprocess
             import re
@@ -226,6 +251,7 @@ def extract_gps(file_path: Path) -> Optional[dict]:
     except Exception as e:
         print(f"[GPS_EXTRACT_ERROR] Could not extract GPS for {file_path.name}: {e}")
     return None
+
 
 def decimal_to_dms(decimal: float):
     """Converts decimal degrees to piexif DMS tuple format ((deg, 1), (min, 1), (sec, 100))."""
