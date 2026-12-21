@@ -75,10 +75,15 @@ def _lp(datos):
     return struct.pack("<I", len(datos)) + datos
 
 
-def _bloque_firma(certificado=b"certificado-de-prueba"):
+def _bloque_firma(certificado=b"certificado-de-prueba",
+                  firmas=b"firmas"):
     signed_data = _lp(b"") + _lp(_lp(certificado)) + _lp(b"")
-    firmante = _lp(signed_data) + _lp(b"firmas") + _lp(b"clave-publica")
-    valor = _lp(firmante)
+    firmante = _lp(signed_data) + _lp(firmas) + _lp(b"clave-publica")
+    # Estructura real de una APK de EAS (1.0.4/1.0.5): el valor del
+    # bloque es la secuencia con prefijo de longitud de firmantes
+    # con prefijo de longitud. Sin ese nivel, el lector confundía
+    # las firmas (distintas en cada compilación) con el certificado.
+    valor = _lp(_lp(firmante))
     par = struct.pack("<QI", 4 + len(valor), verify_release.SIG_BLOCK_V2)
     par += valor
     block_size = len(par) + 24
@@ -88,7 +93,8 @@ def _bloque_firma(certificado=b"certificado-de-prueba"):
     )
 
 
-def _crear_apk(path, certificado=b"certificado-de-prueba", **kwargs):
+def _crear_apk(path, certificado=b"certificado-de-prueba",
+               firmas=b"firmas", **kwargs):
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("AndroidManifest.xml", _manifiesto(**kwargs))
         z.writestr("classes.dex", b"dex-de-prueba")
@@ -96,7 +102,7 @@ def _crear_apk(path, certificado=b"certificado-de-prueba", **kwargs):
     # Insertar el bloque de firma justo antes del directorio central.
     eocd = datos.rindex(b"PK\x05\x06")
     (cd_offset,) = struct.unpack_from("<I", datos, eocd + 16)
-    bloque = _bloque_firma(certificado)
+    bloque = _bloque_firma(certificado, firmas=firmas)
     datos = datos[:cd_offset] + bloque + datos[cd_offset:]
     eocd += len(bloque)
     datos = (
@@ -208,6 +214,20 @@ def test_firma_distinta_a_la_anterior_falla(tmp_path):
         proyecto, apk, tag="v1.0.5", prev_apk=prev,
     )
     assert any("certificado" in e for e in errores)
+
+
+def test_mismo_certificado_con_firmas_distintas_pasa(tmp_path):
+    # Regresión tarea 49: cada compilación firma distinto aunque el
+    # certificado sea el mismo; comparar las firmas como si fueran
+    # el certificado hacía fallar la 1.0.5 contra la 1.0.4 real.
+    proyecto = _crear_proyecto(tmp_path)
+    apk = _crear_apk(tmp_path / "app.apk", firmas=b"firmas-nuevas")
+    prev = _crear_apk(tmp_path / "prev.apk", version_name="1.0.4",
+                      version_code=5, firmas=b"firmas-anteriores")
+    errores, _ = verify_release.verificar_release(
+        proyecto, apk, tag="v1.0.5", prev_apk=prev,
+    )
+    assert errores == []
 
 
 def test_version_code_distinto_falla_sin_override_y_pasa_con_el(tmp_path):
