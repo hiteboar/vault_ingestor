@@ -66,6 +66,7 @@ El sistema se gestiona íntegramente desde la aplicación móvil.
 ### 1. Descarga de la App
 Actualmente, la aplicación se puede obtener de dos formas:
 *   **Para Usuarios:** Descarga el archivo `.apk` generado en la sección de "Releases" o compílalo tú mismo usando el comando `npx eas build -p android --profile preview` en la carpeta `vault_mobile`.
+*   **Publicar una release (antes de anunciarla):** comprueba integridad, versión y firma de la APK con `python3 scripts/verify_release.py --apk <apk> --tag vX.Y.Z --prev-apk <apk-anterior>`; tras subir el asset a GitHub, redescárgalo y repite añadiendo `--uploaded-apk <asset-descargado>` para verificar que no quedó truncado. Si EAS pone en el manifiesto un versionCode distinto del de `app.json` (`appVersionSource: remote`), decláralo con `--expected-version-code`. La release solo se anuncia si la comprobación pasa en verde.
 *   **Para Desarrolladores:** Instala [Expo Go](https://expo.dev/go) en tu móvil, entra en la carpeta `vault_mobile`, haz `npm install` y luego `npx expo start`.
 
 ### 2. Vincular la App con el Sistema
