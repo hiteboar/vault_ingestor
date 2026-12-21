@@ -166,14 +166,27 @@ def main():
                 with open(req_path, "w", encoding="utf-8") as f:
                     f.write(contenido_filtrado)
 
-                res_pip = subprocess.run(
-                    [python_bin, "-m", "pip", "install", "-q", "-r", "requirements.txt"],
-                    capture_output=True,
-                    text=True,
-                )
+                cmd_pip = [
+                    python_bin,
+                    "-m",
+                    "pip",
+                    "install",
+                    "-q",
+                    "--retries",
+                    "5",
+                    "--timeout",
+                    "120",
+                    "--resume-retries",
+                    "5",
+                    "-r",
+                    "requirements.txt",
+                ]
+                res_pip = subprocess.run(cmd_pip, capture_output=True, text=True)
                 if res_pip.returncode != 0:
-                    print(res_pip.stderr, file=sys.stderr)
-                    print(f"CI LOCAL: ERROR instalando dependencias pip")
+                    res_pip = subprocess.run(cmd_pip, capture_output=True, text=True)
+                if res_pip.returncode != 0:
+                    print(res_pip.stderr)
+                    print("CI LOCAL: ERROR instalando dependencias pip")
                     sys.exit(2)
 
             # Instalar paquete en modo editable si pyproject.toml / setup.py existe
