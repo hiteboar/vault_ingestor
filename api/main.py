@@ -1328,6 +1328,8 @@ async def upload_file(
     context: str = Form("root"),
     original_date: Optional[str] = Form(None),
     filename: Optional[str] = Form(None),
+    gps_lat: Optional[float] = Form(None), # Tarea 44
+    gps_lon: Optional[float] = Form(None), # Tarea 44
     x_device_token: str = Header(...)
 ):
     """Securely uploads a file from the mobile app."""
@@ -1381,6 +1383,7 @@ async def upload_file(
             content_type=file.content_type,
             original_date=original_date,
             filename_hint=safe_filename,
+            gps_fallback={"lat": gps_lat, "lon": gps_lon} if gps_lat is not None and gps_lon is not None else None, # Tarea 44
         )
         if result.is_duplicate:
             existing = metadata_cache.find_by_path(result.existing_path)
@@ -1423,6 +1426,8 @@ class ChunkInitRequest(BaseModel):
     total_chunks: int
     context: str = "root"
     original_date: Optional[str] = None
+    gps_lat: Optional[float] = None # Tarea 44
+    gps_lon: Optional[float] = None # Tarea 44
 
 class ChunkCompleteRequest(BaseModel):
     upload_id: str
@@ -1464,6 +1469,8 @@ async def init_chunk_upload(
         "total_chunks": req.total_chunks,
         "context": req.context,
         "original_date": req.original_date,
+        "gps_lat": req.gps_lat, # Tarea 44
+        "gps_lon": req.gps_lon, # Tarea 44
         "created_at": now,
         "last_activity": now,
         "user": device.get("name", "unknown_device"),
@@ -1587,6 +1594,8 @@ async def complete_chunk_upload(
         context = session_data.get("context", "root")
         filename = session_data.get("filename", "upload.bin")
         original_date = session_data.get("original_date")
+        gps_lat = session_data.get("gps_lat") # Tarea 44
+        gps_lon = session_data.get("gps_lon") # Tarea 44
         
         # Verify all chunks are present
         for i in range(total_chunks):
@@ -1621,6 +1630,7 @@ async def complete_chunk_upload(
             file_path, hash_index,
             original_date=original_date,
             filename_hint=safe_filename,
+            gps_fallback={"lat": gps_lat, "lon": gps_lon} if gps_lat is not None and gps_lon is not None else None, # Tarea 44
         )
         if result.is_duplicate:
             existing = metadata_cache.find_by_path(result.existing_path)

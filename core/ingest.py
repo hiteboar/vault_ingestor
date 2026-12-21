@@ -11,6 +11,7 @@ el esquema: solo se anaden campos que ya existian en una u otra via).
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,20 @@ class IngestResult:
     fallback_used: bool = False
 
 
+def _validate_gps_fallback(gps_fallback: Optional[dict]) -> Optional[dict]:
+    if not isinstance(gps_fallback, dict):
+        return None
+    lat = gps_fallback.get("lat")
+    lon = gps_fallback.get("lon")
+    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return None
+    if not math.isfinite(lat) or not math.isfinite(lon):
+        return None
+    if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+        return None
+    return {"lat": float(lat), "lon": float(lon)}
+
+
 def register_saved_file(
     file_path: Path,
     hash_index: Optional[HashIndex],
@@ -37,6 +52,7 @@ def register_saved_file(
     content_type: Optional[str] = None,
     original_date: Optional[str] = None,
     filename_hint: Optional[str] = None,
+    gps_fallback: Optional[dict] = None,
 ) -> IngestResult:
     """Deduplica y extrae fecha/GPS de un archivo ya guardado en disco.
 
@@ -70,9 +86,14 @@ def register_saved_file(
     if not timestamp:
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         fallback_used = True
+    
+    gps = extract_gps(file_path)
+    if gps is None:
+        gps = _validate_gps_fallback(gps_fallback)
+
     return IngestResult(
         is_duplicate=False, sha256=file_hash, timestamp=timestamp,
-        gps=extract_gps(file_path), fallback_used=fallback_used,
+        gps=gps, fallback_used=fallback_used,
     )
 
 

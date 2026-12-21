@@ -29,6 +29,9 @@ function createEntry(fields, now) {
     mimeType: fields.mimeType || 'application/octet-stream',
     folder: fields.folder || 'root',
     originalDate: fields.originalDate || null,
+    // Tarea 44: GPS del Share Intent, validado (null nunca se vuelve 0).
+    gpsLat: fields && fields.gpsLat !== null && fields.gpsLat !== undefined && Number.isFinite(Number(fields.gpsLat)) && Number(fields.gpsLat) >= -90 && Number(fields.gpsLat) <= 90 ? Number(fields.gpsLat) : null,
+    gpsLon: fields && fields.gpsLon !== null && fields.gpsLon !== undefined && Number.isFinite(Number(fields.gpsLon)) && Number(fields.gpsLon) >= -180 && Number(fields.gpsLon) <= 180 ? Number(fields.gpsLon) : null,
     size: fields.size || 0,
     status: 'pending',
     attempts: 0,
