@@ -752,6 +752,25 @@ async def create_folder(data: FolderCreate, x_device_token: str = Header(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+def _carpeta_item(item, saved_path):
+    try:
+        ctx = item.get("context") if hasattr(item, "get") else None
+        if isinstance(ctx, str) and ctx.strip():
+            return ctx
+        rel = Path(saved_path).relative_to(STORAGE_DIR)
+        parts = rel.parts
+        if len(parts) < 2:
+            return "root"
+        if parts[0] == "uploaded_files":
+            if len(parts) < 3:
+                return "root"
+            if len(parts[1]) == 4 and parts[1].isascii() and parts[1].isdigit():
+                return "root"
+            return parts[1]
+        return parts[0]
+    except Exception:
+        return "root"
+
 @app.get("/api/items")
 async def get_items(
     x_device_token: Optional[str] = Header(None),
@@ -787,11 +806,7 @@ async def get_items(
         if not saved_path.exists():
             continue
 
-        try:
-            rel = saved_path.relative_to(STORAGE_DIR)
-            folder_name = rel.parts[0] if len(rel.parts) > 1 else "root"
-        except ValueError:
-            folder_name = "root"
+        folder_name = _carpeta_item(item, saved_path)
 
         if role != "admin":
             if (folder_name not in allowed_folders
@@ -878,6 +893,11 @@ async def get_item_info(item_id: str, x_device_token: str = Header(...)):
     item_meta = metadata_cache.get_item(item_id)
     if not item_meta:
         raise HTTPException(status_code=404, detail="Item not found in cache")
+    role = device.get("role", "user")
+    allowed_folders = device.get("allowed_folders", [])
+    item_folder = _carpeta_item(item_meta, item_meta.get("saved_path", ""))
+    if role != "admin" and item_folder not in allowed_folders and "*" not in allowed_folders:
+        raise HTTPException(status_code=403, detail="No permission to view this item")
         
     saved_path_str = item_meta.get("saved_path")
     orig_path = Path(saved_path_str)
@@ -1707,6 +1727,8 @@ async def delete_item(item_id: str, x_device_token: str = Header(...)):
         log_audit("DELETE_ITEM", Path(target_item["saved_path"]), device)
 
         return {"status": "success", "message": "Item deleted"}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1927,11 +1949,7 @@ def batch_download(
                     
                 # Verify access
                 if role != "admin":
-                    try:
-                        rel_to_storage = saved_path.relative_to(STORAGE_DIR)
-                        folder_name = rel_to_storage.parts[0] if len(rel_to_storage.parts) > 1 else "root"
-                    except ValueError:
-                        folder_name = "root"
+                    folder_name = _carpeta_item(item, saved_path)
                     if folder_name not in allowed_folders and "*" not in allowed_folders:
                         continue
                         
@@ -2045,6 +2063,8 @@ async def batch_delete(
             f.writelines(remaining_items)
             
         return {"status": "success", "message": f"Successfully deleted {deleted_count} items"}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
