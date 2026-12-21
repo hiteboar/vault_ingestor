@@ -36,6 +36,8 @@ def _validate_gps_fallback(gps_fallback: Optional[dict]) -> Optional[dict]:
         return None
     lat = gps_fallback.get("lat")
     lon = gps_fallback.get("lon")
+    if isinstance(lat, bool) or isinstance(lon, bool):
+        return None
     if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
         return None
     if not math.isfinite(lat) or not math.isfinite(lon):

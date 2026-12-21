@@ -142,3 +142,10 @@ def test_cableado_gps_compartir():
     assert "gpsLat: entry.gpsLat" in upload_queue_content
     assert "gps_fallback" in main_py_content
     assert "gps_lat" in main_py_content
+
+
+def test_gps_fallback_bool_rechazado(tmp_path):
+    img_path = tmp_path / "bool.jpg"
+    Image.new("RGB", (10, 10)).save(img_path, "JPEG")
+    result = register_saved_file(img_path, hash_index=None, gps_fallback={"lat": True, "lon": False})
+    assert result.gps is None
