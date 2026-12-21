@@ -33,7 +33,7 @@ import { AppState } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
 import * as Notifications from 'expo-notifications';
 
-const APP_VERSION = '1.0.3';
+const APP_VERSION = '1.0.5';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({

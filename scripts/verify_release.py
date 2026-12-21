@@ -237,8 +237,20 @@ def _secuencia_lp(datos, pos):
 
 
 def _certificados_de_bloque(block_id, valor):
-    """Huellas sha256 de los certificados de un bloque v2/v3/v3.1."""
+    """Huellas sha256 de los certificados de un bloque v2/v3/v3.1.
+
+    El valor del bloque es una secuencia con prefijo de longitud de
+    firmantes con prefijo de longitud (verificado contra las APK
+    reales 1.0.4 y 1.0.5 de EAS: sin desenvolver esa secuencia, el
+    primer "firmante" es en realidad todo el bloque y lo que se
+    leía como certificado eran las firmas, distintas en cada
+    compilación aunque el certificado sea el mismo).
+    """
     huellas = set()
+    if len(valor) >= 4:
+        (n_secuencia,) = struct.unpack_from("<I", valor, 0)
+        if n_secuencia == len(valor) - 4:
+            valor = valor[4:]
     for firmante in _secuencia_lp(valor, 0):
         # firmante: signed_data(lp) [+ min/max SDK en v3] + firmas + clave
         if len(firmante) < 4:
