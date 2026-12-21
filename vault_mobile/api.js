@@ -115,7 +115,7 @@ const MAX_CHUNK_RETRIES = 3;
  * Uploads large files in chunks of 5MB with automatic retry, cancellation,
  * and immediate server-side cleanup if connection is lost.
  */
-export const uploadFileChunked = async (uri, name, mimeType, folder, originalDate, onProgressCallback, onCancelCallback) => {
+export const uploadFileChunked = async (uri, name, mimeType, folder, originalDate, onProgressCallback, onCancelCallback, options = {}) => {
     const { url, token } = await getConnection();
     if (!url) throw new Error('Not connected');
 
@@ -182,7 +182,27 @@ export const uploadFileChunked = async (uri, name, mimeType, folder, originalDat
     }
 
     try {
-        // 2. Initialize chunk session on server
+        // 2. Sesion de trozos: reanudar la anterior si sigue viva en el
+        // servidor (tarea 43); si expiro (404) o no encaja, se crea una nueva.
+        let uploadId = null;
+        let receivedChunks = [];
+        if (options.resumeUploadId) {
+            try {
+                const statusResp = await fetch(`${url}/api/upload/chunk/status`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Device-Token': token },
+                    body: JSON.stringify({ upload_id: options.resumeUploadId })
+                });
+                if (statusResp.ok) {
+                    const statusData = await statusResp.json();
+                    if (statusData.total_size === totalSize && statusData.total_chunks === totalChunks) {
+                        uploadId = options.resumeUploadId;
+                        receivedChunks = Array.isArray(statusData.received_chunks) ? statusData.received_chunks : [];
+                    }
+                }
+            } catch (_) {}
+        }
+        if (!uploadId) {
         const initResp = await fetch(`${url}/api/upload/chunk/init`, {
             method: 'POST',
             headers: {
@@ -205,13 +225,33 @@ export const uploadFileChunked = async (uri, name, mimeType, folder, originalDat
         }
 
         const initData = await initResp.json();
-        const uploadId = initData.upload_id;
+        uploadId = initData.upload_id;
+        }
         activeUploadId = uploadId;
+        if (options.onSession) {
+            try { options.onSession(uploadId); } catch (_) {}
+        }
+        const receivedSet = new Set(receivedChunks);
 
-        // 3. Upload each chunk sequentially with retry policy
+        // 3. Upload each missing chunk sequentially with retry policy.
+        // Los trozos ya recibidos cuentan en el progreso desde el principio.
         let uploadedBytesSoFar = 0;
+        for (const idx of receivedSet) {
+            if (idx >= 0 && idx < totalChunks) {
+                uploadedBytesSoFar += Math.min(CHUNK_SIZE, totalSize - idx * CHUNK_SIZE);
+            }
+        }
+        if (receivedSet.size && onProgressCallback) {
+            onProgressCallback({
+                percent: Math.min(99, Math.round((uploadedBytesSoFar / totalSize) * 100)),
+                loadedBytes: uploadedBytesSoFar,
+                totalBytes: totalSize,
+                status: 'resuming'
+            });
+        }
 
         for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
+            if (receivedSet.has(chunkIdx)) continue;
             if (isCancelled) {
                 throw new Error('Upload cancelled');
             }
@@ -283,19 +323,11 @@ export const uploadFileChunked = async (uri, name, mimeType, folder, originalDat
             }
 
             if (!chunkSuccess) {
-                // Connection lost indefinitely - notify server to clean up chunks (prevent disk leak)
-                try {
-                    await fetch(`${url}/api/upload/chunk/cancel`, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'X-Device-Token': token
-                        },
-                        body: JSON.stringify({ upload_id: uploadId })
-                    });
-                } catch (_) {}
-
-                throw new Error(`Conexión perdida tras ${MAX_CHUNK_RETRIES} intentos. La subida de "${name}" se canceló para liberar espacio (${lastErr ? lastErr.message : 'Timeout'}).`);
+                // Tarea 43: NO cancelar la sesion al fallar la red. Los trozos
+                // ya recibidos quedan en el servidor y la cola persistente
+                // reanuda desde ahi; solo la cancelacion manual la borra.
+                // La limpieza de huerfanas del servidor la retira si caduca.
+                throw new Error(`Conexión perdida tras ${MAX_CHUNK_RETRIES} intentos subiendo "${name}"; se reanudará donde iba (${lastErr ? lastErr.message : 'Timeout'}).`);
             }
 
             uploadedBytesSoFar += currentChunkLength;

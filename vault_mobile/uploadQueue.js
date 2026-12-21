@@ -5,6 +5,8 @@ import * as api from './api';
 
 const core = require('./uploadQueueCore');
 
+export const queueProgress = core.queueProgress;
+
 export const FAILED_CATEGORY_ID = 'vault-upload-failed';
 export const RETRY_ACTION_ID = 'retry-upload';
 
@@ -149,43 +151,61 @@ const scheduleWake = () => {
 
 const safeFileName = (name) => (name || 'shared.bin').replace(/[^\w.\- ]+/g, '_');
 
+// Tarea 43: lote resiliente. Cada archivo se copia y se encola por separado
+// y se persiste en cuanto entra: si la copia de uno falla (20 fotos y un
+// video grande es el caso tipico), el resto sigue encolado y el fallo se
+// devuelve para avisarlo, sin copias huerfanas ni todo-o-nada.
 export const enqueueSharedFiles = async (files, folder) => {
   await loadQueue();
   ensureNativeListeners();
   await ensureNotificationSetup();
   await FileSystem.makeDirectoryAsync(PENDING_DIR, { intermediates: true }).catch(() => {});
 
+  const batchId = `lote-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const batchTotalBytes = files.reduce((s, f) => s + (f.size || 0), 0);
   const entries = [];
-  for (const file of files) {
+  const failures = [];
+  for (let index = 0; index < files.length; index++) {
+    const file = files[index];
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const name = safeFileName(file.name);
     const localUri = `${PENDING_DIR}${id}-${name}`;
-    const sourceUri = file.uri.startsWith('file://') || file.uri.startsWith('content://')
-      ? file.uri
-      : `file://${file.uri}`;
-    // Copia propia en documentDirectory: el archivo compartido original vive
-    // en cache y puede desaparecer si se cierra la app o el sistema limpia.
-    await FileSystem.copyAsync({ from: sourceUri, to: localUri });
-    let size = file.size || 0;
     try {
-      const info = await FileSystem.getInfoAsync(localUri);
-      if (info.exists && info.size) size = info.size;
-    } catch (_) {}
-    entries.push(core.createEntry({
-      id,
-      localUri,
-      name,
-      mimeType: file.mimeType,
-      folder,
-      originalDate: file.originalDate,
-      size,
-    }));
+      const sourceUri = file.uri.startsWith('file://') || file.uri.startsWith('content://')
+        ? file.uri
+        : `file://${file.uri}`;
+      // Copia propia en documentDirectory: el archivo compartido original vive
+      // en cache y puede desaparecer si se cierra la app o el sistema limpia.
+      await FileSystem.copyAsync({ from: sourceUri, to: localUri });
+      let size = file.size || 0;
+      try {
+        const info = await FileSystem.getInfoAsync(localUri);
+        if (info.exists && info.size) size = info.size;
+      } catch (_) {}
+      const entry = core.createEntry({
+        id,
+        localUri,
+        name,
+        mimeType: file.mimeType,
+        folder,
+        originalDate: file.originalDate,
+        size,
+        batchId,
+        batchIndex: index,
+        batchTotal: files.length,
+        batchTotalBytes,
+      });
+      entries.push(entry);
+      queue = [...queue, entry];
+      await saveQueue();
+      emit();
+    } catch (error) {
+      try { await FileSystem.deleteAsync(localUri, { idempotent: true }); } catch (_) {}
+      failures.push({ name, error: error && error.message ? error.message : 'Error al copiar' });
+    }
   }
-  queue = [...queue, ...entries];
-  await saveQueue();
-  emit();
   processQueue();
-  return entries;
+  return { entries, failures };
 };
 
 const uploadEntry = async (entry) => {
@@ -229,8 +249,10 @@ const uploadEntry = async (entry) => {
       },
     );
   }
-  // Archivo grande: trozos con la sesion existente. La copia y la cola son
-  // persistentes, asi que si se cierra la app se reanuda al reabrirla.
+  // Archivo grande: trozos reanudables (tarea 43). El upload_id de la sesion
+  // se guarda en la entrada persistente en cuanto existe; al reintentar o
+  // reabrir la app se consultan los trozos ya recibidos y solo se suben los
+  // que faltan, en vez de empezar el video desde cero.
   return api.uploadFileChunked(
     entry.localUri,
     entry.name,
@@ -239,6 +261,12 @@ const uploadEntry = async (entry) => {
     entry.originalDate,
     onProgress,
     onCancel,
+    {
+      resumeUploadId: entry.chunkUploadId || null,
+      onSession: (chunkUploadId) => {
+        updateEntry(entry.id, (item) => ({ ...item, chunkUploadId, updatedAt: Date.now() }));
+      },
+    },
   );
 };
 

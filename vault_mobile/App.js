@@ -850,20 +850,30 @@ function MainApp() {
           };
       });
 
+      let resultado;
       try {
-          await uploadQueue.enqueueSharedFiles(files, selectedShareFolder);
+          resultado = await uploadQueue.enqueueSharedFiles(files, selectedShareFolder);
       } catch (e) {
           Alert.alert('Error', `No se pudo encolar la subida: ${e.message}`);
           return;
       }
       setShowShareModal(false);
       resetShareIntent();
-      Alert.alert(
-          'Subiendo en segundo plano',
-          files.length === 1
-              ? 'Puedes cerrar Vault: la subida seguira sola y te avisara al terminar.'
-              : `Puedes cerrar Vault: las ${files.length} subidas seguiran solas y te avisara al terminar.`
-      );
+      const encoladas = resultado && resultado.entries ? resultado.entries.length : files.length;
+      const fallos = resultado && resultado.failures ? resultado.failures : [];
+      if (fallos.length) {
+          Alert.alert(
+              'Subiendo en segundo plano',
+              `Se encolaron ${encoladas} de ${files.length} archivos. No se pudieron copiar: ${fallos.map((f) => f.name).join(', ')}. El resto seguira solo y te avisara al terminar.`
+          );
+      } else {
+          Alert.alert(
+              'Subiendo en segundo plano',
+              files.length === 1
+                  ? 'Puedes cerrar Vault: la subida seguira sola y te avisara al terminar.'
+                  : `Puedes cerrar Vault: las ${files.length} subidas seguiran solas y te avisara al terminar.`
+          );
+      }
   };
 
   const handlePickDocument = async () => {
@@ -1530,7 +1540,7 @@ function MainApp() {
                         <View>
                             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                                 <Text style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={1} ellipsizeMode="middle">
-                                    Subiendo en segundo plano ({queueEntries.length}): {(queueEntries.find((entry) => entry.status === 'uploading') || queueEntries[0]).name}
+                                    {(() => { const qp = uploadQueue.queueProgress(queueEntries, queueProgress); return `Subiendo en segundo plano${qp.currentIndex ? ` (archivo ${qp.currentIndex} de ${qp.batchTotal})` : ` (${queueEntries.length})`}: ${qp.currentName || ''}`; })()}
                                 </Text>
                                 <TouchableOpacity
                                     onPress={() => {
@@ -1544,9 +1554,14 @@ function MainApp() {
                                     <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>✕ Cancelar</Text>
                                 </TouchableOpacity>
                             </View>
+                            {(() => { const qp = uploadQueue.queueProgress(queueEntries, queueProgress); return (<>
                             <View style={{ height: 6, backgroundColor: '#334155', borderRadius: 3, overflow: 'hidden' }}>
-                                <View style={{ width: `${Math.min(100, Math.max(0, queueProgress?.percent || 0))}%`, height: '100%', backgroundColor: '#3b82f6' }} />
+                                <View style={{ width: `${qp.overallPercent}%`, height: '100%', backgroundColor: '#3b82f6' }} />
                             </View>
+                            <Text style={{ color: '#94a3b8', fontSize: 11, marginTop: 6 }}>
+                                {qp.filePercent}% de este archivo{qp.batchTotal > 1 ? ` • ${qp.overallPercent}% del lote (${qp.batchDone} de ${qp.batchTotal} terminados)` : ''}{qp.totalBytes > 0 ? ` • ${formatBytes(qp.doneBytes)} de ${formatBytes(qp.totalBytes)}` : ''}
+                            </Text>
+                            </>); })()}
                             <Text style={{ color: '#94a3b8', fontSize: 11, marginTop: 6 }}>
                                 Puedes cerrar la app; seguira subiendo y te avisara al terminar.
                             </Text>
