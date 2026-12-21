@@ -1,0 +1,320 @@
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Notifications from 'expo-notifications';
+import { onCompleted, onError } from 'rn-background-upload';
+import * as api from './api';
+
+const core = require('./uploadQueueCore');
+
+export const FAILED_CATEGORY_ID = 'vault-upload-failed';
+export const RETRY_ACTION_ID = 'retry-upload';
+
+const QUEUE_FILE = `${FileSystem.documentDirectory}upload_queue.json`;
+const PENDING_DIR = `${FileSystem.documentDirectory}pending_uploads/`;
+
+let queue = [];
+let loaded = false;
+let processing = false;
+let wakeTimer = null;
+let saveChain = Promise.resolve();
+let listeners = new Set();
+let currentProgress = null; // { id, percent, loadedBytes, totalBytes }
+let activeCancel = null;
+let activeEntryId = null;
+let nativeListenersReady = false;
+
+const emit = () => {
+  const snapshot = queue.map((entry) => ({ ...entry }));
+  listeners.forEach((listener) => {
+    try { listener(snapshot, currentProgress); } catch (_) {}
+  });
+};
+
+export const subscribeQueue = (listener) => {
+  listeners.add(listener);
+  listener(queue.map((entry) => ({ ...entry })), currentProgress);
+  return () => listeners.delete(listener);
+};
+
+const saveQueue = () => {
+  const snapshot = JSON.stringify(queue);
+  saveChain = saveChain.then(async () => {
+    const tmp = `${QUEUE_FILE}.tmp`;
+    await FileSystem.writeAsStringAsync(tmp, snapshot);
+    // moveAsync no sobrescribe en Android si el destino existe.
+    await FileSystem.deleteAsync(QUEUE_FILE, { idempotent: true });
+    await FileSystem.moveAsync({ from: tmp, to: QUEUE_FILE });
+  }).catch(() => {});
+  return saveChain;
+};
+
+const loadQueue = async () => {
+  if (loaded) return queue;
+  loaded = true;
+  try {
+    const info = await FileSystem.getInfoAsync(QUEUE_FILE);
+    if (info.exists) {
+      const raw = await FileSystem.readAsStringAsync(QUEUE_FILE);
+      queue = core.recoverOnStartup(core.sanitizeQueue(JSON.parse(raw)));
+    }
+  } catch (_) {
+    queue = [];
+  }
+  await saveQueue();
+  emit();
+  return queue;
+};
+
+const updateEntry = async (id, updater) => {
+  queue = queue.map((entry) => (entry.id === id ? updater(entry) : entry));
+  await saveQueue();
+  emit();
+};
+
+const removeEntry = async (entry) => {
+  queue = queue.filter((item) => item.id !== entry.id);
+  await saveQueue();
+  emit();
+  try { await FileSystem.deleteAsync(entry.localUri, { idempotent: true }); } catch (_) {}
+};
+
+const notify = async (title, body, data, categoryIdentifier) => {
+  try {
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status !== 'granted') return;
+    await Notifications.scheduleNotificationAsync({
+      content: { title, body, data: data || {}, categoryIdentifier },
+      trigger: null,
+    });
+  } catch (_) {}
+};
+
+export const ensureNotificationSetup = async (requestPermission = true) => {
+  try {
+    const { status: existing } = await Notifications.getPermissionsAsync();
+    if (requestPermission && existing !== 'granted') {
+      await Notifications.requestPermissionsAsync();
+    }
+    await Notifications.setNotificationCategoryAsync(FAILED_CATEGORY_ID, [
+      { identifier: RETRY_ACTION_ID, buttonTitle: 'Reintentar', options: { opensAppToForeground: true } },
+    ]);
+  } catch (_) {}
+};
+
+// Si la app se reabre mientras el servicio nativo aun sube (o justo al
+// terminar), su evento puede llegar a esta sesion JS: se cierra la entrada
+// sin volver a subir. Las que ya procesa esta sesion las resuelve su promesa.
+const ensureNativeListeners = () => {
+  if (nativeListenersReady) return;
+  nativeListenersReady = true;
+  onCompleted(async (event) => {
+    const entry = queue.find((item) => item.nativeUploadId && item.nativeUploadId === event.id);
+    if (!entry || entry.id === activeEntryId) return;
+    if (event.responseCode >= 200 && event.responseCode < 300) {
+      await removeEntry(entry);
+      await notify('Subida completada', `Se ha subido ${entry.name}.`);
+      processQueue();
+    }
+  });
+  onError(async (event) => {
+    const entry = queue.find((item) => item.nativeUploadId && item.nativeUploadId === event.id);
+    if (!entry || entry.id === activeEntryId) return;
+    await handleFailure(entry, event.error || 'Error de subida');
+  });
+};
+
+const handleFailure = async (entry, message) => {
+  const updated = core.applyFailure(entry, message);
+  await updateEntry(entry.id, () => updated);
+  if (updated.status === 'failed') {
+    await notify(
+      'No se pudo subir',
+      `${entry.name} sigue guardado en Vault. Pulsa Reintentar cuando vuelva la conexion.`,
+      { entryId: entry.id },
+      FAILED_CATEGORY_ID,
+    );
+  }
+  scheduleWake();
+};
+
+const scheduleWake = () => {
+  if (wakeTimer) {
+    clearTimeout(wakeTimer);
+    wakeTimer = null;
+  }
+  const wakeAt = core.nextWakeAt(queue);
+  if (wakeAt) {
+    wakeTimer = setTimeout(() => { wakeTimer = null; processQueue(); }, Math.max(1000, wakeAt - Date.now()));
+  }
+};
+
+const safeFileName = (name) => (name || 'shared.bin').replace(/[^\w.\- ]+/g, '_');
+
+export const enqueueSharedFiles = async (files, folder) => {
+  await loadQueue();
+  ensureNativeListeners();
+  await ensureNotificationSetup();
+  await FileSystem.makeDirectoryAsync(PENDING_DIR, { intermediates: true }).catch(() => {});
+
+  const entries = [];
+  for (const file of files) {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const name = safeFileName(file.name);
+    const localUri = `${PENDING_DIR}${id}-${name}`;
+    const sourceUri = file.uri.startsWith('file://') || file.uri.startsWith('content://')
+      ? file.uri
+      : `file://${file.uri}`;
+    // Copia propia en documentDirectory: el archivo compartido original vive
+    // en cache y puede desaparecer si se cierra la app o el sistema limpia.
+    await FileSystem.copyAsync({ from: sourceUri, to: localUri });
+    let size = file.size || 0;
+    try {
+      const info = await FileSystem.getInfoAsync(localUri);
+      if (info.exists && info.size) size = info.size;
+    } catch (_) {}
+    entries.push(core.createEntry({
+      id,
+      localUri,
+      name,
+      mimeType: file.mimeType,
+      folder,
+      originalDate: file.originalDate,
+      size,
+    }));
+  }
+  queue = [...queue, ...entries];
+  await saveQueue();
+  emit();
+  processQueue();
+  return entries;
+};
+
+const uploadEntry = async (entry) => {
+  const onProgress = (prog) => {
+    currentProgress = {
+      id: entry.id,
+      percent: prog && typeof prog === 'object' ? prog.percent || 0 : prog || 0,
+      loadedBytes: prog && typeof prog === 'object' ? prog.loadedBytes || 0 : 0,
+      totalBytes: prog && typeof prog === 'object' ? prog.totalBytes || entry.size || 0 : entry.size || 0,
+    };
+    emit();
+  };
+  const onCancel = (cancelFn) => { activeCancel = cancelFn; };
+
+  if (core.useBackgroundDirect(entry)) {
+    return api.uploadFileDirect(
+      entry.localUri,
+      entry.name,
+      entry.mimeType,
+      entry.folder,
+      entry.originalDate,
+      onProgress,
+      onCancel,
+      {
+        maxRetries: 3,
+        notification: {
+          enabled: true,
+          autoClear: false,
+          onProgressTitle: 'Subiendo a Vault',
+          onProgressMessage: entry.name,
+          onCompleteTitle: 'Subida completada',
+          onCompleteMessage: `Se ha subido ${entry.name}.`,
+          onErrorTitle: 'No se pudo subir',
+          onErrorMessage: `${entry.name} sigue guardado; se reintentara solo.`,
+          onCancelledTitle: 'Subida cancelada',
+          onCancelledMessage: entry.name,
+        },
+        onUploadStarted: (nativeUploadId) => {
+          updateEntry(entry.id, (item) => ({ ...item, nativeUploadId, updatedAt: Date.now() }));
+        },
+      },
+    );
+  }
+  // Archivo grande: trozos con la sesion existente. La copia y la cola son
+  // persistentes, asi que si se cierra la app se reanuda al reabrirla.
+  return api.uploadFileChunked(
+    entry.localUri,
+    entry.name,
+    entry.mimeType,
+    entry.folder,
+    entry.originalDate,
+    onProgress,
+    onCancel,
+  );
+};
+
+export const processQueue = async () => {
+  await loadQueue();
+  ensureNativeListeners();
+  if (processing) return;
+  const entry = core.nextDueEntry(queue);
+  if (!entry) {
+    scheduleWake();
+    return;
+  }
+  processing = true;
+  activeEntryId = entry.id;
+  currentProgress = { id: entry.id, percent: 0, loadedBytes: 0, totalBytes: entry.size || 0 };
+  await updateEntry(entry.id, (item) => ({
+    ...item, status: 'uploading', nextRetryAt: null, updatedAt: Date.now(),
+  }));
+
+  try {
+    const info = await FileSystem.getInfoAsync(entry.localUri);
+    if (!info.exists) throw new Error('El archivo encolado ya no existe en el telefono');
+    await uploadEntry(entry);
+    currentProgress = null;
+    await removeEntry(entry);
+    // El aviso de fin lo da la notificacion nativa en la subida directa;
+    // en la de trozos (JS) lo damos aqui.
+    if (!core.useBackgroundDirect(entry)) {
+      await notify('Subida completada', `Se ha subido ${entry.name}.`);
+    }
+  } catch (error) {
+    currentProgress = null;
+    const message = error && error.message ? error.message : 'Error de subida';
+    if (message.includes('cancel')) {
+      // Cancelacion manual: se retira de la cola y se borra la copia.
+      await removeEntry(entry);
+    } else {
+      const fresh = queue.find((item) => item.id === entry.id) || entry;
+      await handleFailure(fresh, message);
+    }
+  } finally {
+    processing = false;
+    activeEntryId = null;
+    activeCancel = null;
+    emit();
+    processQueue();
+  }
+};
+
+export const retryEntry = async (id) => {
+  await loadQueue();
+  const entry = queue.find((item) => item.id === id);
+  if (!entry) return false;
+  await updateEntry(id, (item) => core.applyManualRetry(item));
+  processQueue();
+  return true;
+};
+
+export const retryFailed = async () => {
+  await loadQueue();
+  queue = queue.map((entry) => (entry.status === 'failed' ? core.applyManualRetry(entry) : entry));
+  await saveQueue();
+  emit();
+  processQueue();
+};
+
+export const cancelCurrent = async () => {
+  if (activeCancel) {
+    try { await activeCancel(); } catch (_) {}
+  }
+};
+
+export const initUploadQueue = async () => {
+  await loadQueue();
+  ensureNativeListeners();
+  // Sin pedir permiso al arrancar: se pide al encolar la primera subida.
+  await ensureNotificationSetup(false);
+  processQueue();
+};

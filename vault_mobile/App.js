@@ -27,6 +27,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import * as api from './api';
+import * as uploadQueue from './uploadQueue';
 import * as updater from './updater';
 import { AppState } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
@@ -129,6 +130,9 @@ function MainApp() {
   const [shareUploadState, setShareUploadState] = useState(initialUploadState);
   const activeShareUploadCancelRef = React.useRef(null);
   const [selectedShareFolder, setSelectedShareFolder] = useState('root');
+  // Cola persistente de subidas compartidas (tarea 42)
+  const [queueEntries, setQueueEntries] = useState([]);
+  const [queueProgress, setQueueProgress] = useState(null);
   
   // Date filters for timeline
   const [selectedYear, setSelectedYear] = useState('All');
@@ -302,6 +306,22 @@ function MainApp() {
   };
 
   useEffect(() => {
+    const unsubscribe = uploadQueue.subscribeQueue((entries, progress) => {
+      setQueueEntries(entries);
+      setQueueProgress(progress);
+    });
+    uploadQueue.initUploadQueue();
+    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      if (response.actionIdentifier === uploadQueue.RETRY_ACTION_ID) {
+        const entryId = response.notification.request.content.data?.entryId;
+        if (entryId) uploadQueue.retryEntry(entryId);
+        else uploadQueue.retryFailed();
+      }
+    });
+    return () => { unsubscribe(); responseSub.remove(); };
+  }, []);
+
+  useEffect(() => {
     checkConnection();
     // Silent update check in background 3s after startup
     const updateTimer = setTimeout(() => {
@@ -314,6 +334,7 @@ function MainApp() {
     const subscription = AppState.addEventListener('change', nextAppState => {
       if (nextAppState === 'active') {
         loadData();
+        uploadQueue.processQueue();
       }
     });
 
@@ -787,68 +808,13 @@ function MainApp() {
 
   const handleShareUpload = async () => {
       if (!shareFiles || shareFiles.length === 0) return;
-      
-      const assets = shareFiles;
-      const { status: existingStatus } = await Notifications.getPermissionsAsync();
-      let finalStatus = existingStatus;
-      if (existingStatus !== 'granted') {
-          const { status } = await Notifications.requestPermissionsAsync();
-          finalStatus = status;
-      }
 
-      // Pre-calculate file sizes to provide accurate byte progress across the queue
-      const assetSizes = [];
-      let totalBatchBytes = 0;
-      for (const asset of assets) {
-          let size = asset.fileSize || asset.size || 0;
-          if (!size && asset.path) {
-              try {
-                  const safePath = asset.path.startsWith('file://') ? asset.path : `file://${asset.path}`;
-                  const info = await FileSystem.getInfoAsync(safePath);
-                  if (info.exists && info.size) size = info.size;
-              } catch (err) {
-                  // ignore
-              }
-          }
-          assetSizes.push(size);
-          totalBatchBytes += size;
-      }
-
-      setShareUploadState({
-          active: true,
-          current: 0,
-          total: assets.length,
-          currentFileName: '',
-          filePercent: 0,
-          fileLoadedBytes: 0,
-          fileTotalBytes: 0,
-          overallPercent: 0,
-          totalLoadedBytes: 0,
-          totalBatchBytes,
-          statusText: 'Iniciando subida...'
-      });
-
-      let successCount = 0;
-      let anyFallback = false;
-      const totalFiles = assets.length;
-      let previousCompletedBytes = 0;
-      let cancelled = false;
-      
-      if (finalStatus === 'granted') {
-          await Notifications.scheduleNotificationAsync({
-              identifier: "upload-queue",
-              content: { title: "Subiendo compartidos...", body: `(0 / ${totalFiles}) - Vault Ingestor` },
-              trigger: null,
-          });
-      }
-      
-      for (let i = 0; i < assets.length; i++) {
-          const asset = assets[i];
-          const currentFileExpectedSize = assetSizes[i] || 0;
+      // Tarea 42: encolar en la cola persistente y cerrar el modal. La copia
+      // propia del archivo y el servicio nativo en segundo plano hacen que la
+      // subida siga aunque se cierre la app, con reintentos si se corta la red.
+      const files = shareFiles.map((asset) => {
           const mimeType = asset.mimeType || asset.type || 'application/octet-stream';
           let filename = asset.fileName || (asset.path ? asset.path.split('/').pop() : null) || `shared_${Date.now()}.bin`;
-          
-          // Ensure filename has a valid extension if we know the mimeType
           if (!filename.includes('.') || filename.endsWith('.tmp') || filename.endsWith('.bin')) {
               const extMap = {
                   'image/jpeg': '.jpg',
@@ -875,116 +841,29 @@ function MainApp() {
                   filename = base + ext;
               }
           }
+          return {
+              uri: asset.path || '',
+              name: filename,
+              mimeType,
+              size: asset.fileSize || asset.size || 0,
+              originalDate: asset.customDate || null,
+          };
+      });
 
-          setShareUploadState(prev => ({
-              ...prev,
-              current: i + 1,
-              currentFileName: filename,
-              filePercent: 0,
-              fileLoadedBytes: 0,
-              fileTotalBytes: currentFileExpectedSize,
-              statusText: 'Iniciando subida...'
-          }));
-
-          if (cancelled) break;
-
-          try {
-              let originalDate = asset.customDate || null;
-              
-              // Upload the cached file — binary content is identical to original, EXIF is preserved in the bytes
-              const safePath = asset.path || '';
-              const fileUriToUpload = safePath.startsWith('file://') ? safePath : `file://${safePath}`;
-
-              const resp = await api.uploadFile(
-                  fileUriToUpload, 
-                  filename, 
-                  mimeType, 
-                  selectedShareFolder, 
-                  originalDate, 
-                  (prog) => {
-                      let filePct = 0;
-                      let fileLoaded = 0;
-                      let fileTot = currentFileExpectedSize;
-                      let statusText = 'Subiendo...';
-
-                      if (typeof prog === 'number') {
-                          filePct = prog;
-                          fileLoaded = Math.round((prog / 100) * (fileTot || 1));
-                      } else if (prog && typeof prog === 'object') {
-                          filePct = prog.percent || 0;
-                          fileLoaded = prog.loadedBytes || 0;
-                          fileTot = prog.totalBytes || fileTot;
-                          if (prog.status === 'processing') {
-                              statusText = 'Procesando en servidor...';
-                          } else if (prog.currentChunk && prog.totalChunks) {
-                              statusText = `Subiendo parte ${prog.currentChunk} de ${prog.totalChunks}...`;
-                          }
-                      }
-
-                      const totalLoaded = previousCompletedBytes + fileLoaded;
-                      const overallPercent = totalBatchBytes > 0 
-                          ? Math.min(100, Math.round((totalLoaded / totalBatchBytes) * 100))
-                          : filePct;
-
-                      setShareUploadState(prev => ({
-                          ...prev,
-                          filePercent: filePct,
-                          fileLoadedBytes: fileLoaded,
-                          fileTotalBytes: fileTot,
-                          totalLoadedBytes: totalLoaded,
-                          overallPercent,
-                          statusText
-                      }));
-                  },
-                  (cancelFn) => { activeShareUploadCancelRef.current = cancelFn; }
-              );
-              activeShareUploadCancelRef.current = null;
-              if (resp && resp.fallback_used) anyFallback = true;
-              successCount++;
-              previousCompletedBytes += currentFileExpectedSize;
-              
-              if (finalStatus === 'granted' && (successCount % Math.max(1, Math.floor(totalFiles/10)) === 0 || successCount === totalFiles)) {
-                  await Notifications.scheduleNotificationAsync({
-                      identifier: "upload-queue",
-                      content: {
-                          title: successCount === totalFiles ? "¡Subida completada!" : "Subiendo compartidos...",
-                          body: successCount === totalFiles ? `Se han subido ${successCount} archivos.` : `(${successCount} / ${totalFiles}) - Vault Ingestor`
-                      },
-                      trigger: null,
-                  });
-              }
-          } catch(e) {
-              activeShareUploadCancelRef.current = null;
-              if (e.message && e.message.includes('cancel')) {
-                  cancelled = true;
-              } else if (e.message && e.message.includes('Conexión perdida')) {
-                  Alert.alert("Error de conexión", e.message);
-                  cancelled = true;
-              } else {
-                  Alert.alert("Error de subida", `Error al subir ${filename}: ${e.message}`);
-              }
-          }
+      try {
+          await uploadQueue.enqueueSharedFiles(files, selectedShareFolder);
+      } catch (e) {
+          Alert.alert('Error', `No se pudo encolar la subida: ${e.message}`);
+          return;
       }
-
-      activeShareUploadCancelRef.current = null;
-      setShareUploadState(initialUploadState);
       setShowShareModal(false);
       resetShareIntent();
-      loadData();
-      
-      if (successCount === assets.length) {
-          if (anyFallback) {
-              Alert.alert("Carga completada con advertencias", "Todos los archivos se subieron correctamente, pero algunos no contenían fecha original y se registraron con la actual.");
-          } else {
-              Alert.alert("Subida completada", "Todos los archivos compartidos se subieron correctamente.");
-          }
-      } else if (successCount > 0) {
-          if (anyFallback) {
-              Alert.alert("Carga parcial con advertencias", `Se subieron ${successCount} de ${assets.length} archivos, pero algunos se registraron con la fecha actual.`);
-          } else {
-              Alert.alert("Subida parcial", `Se subieron ${successCount} de ${assets.length} archivos correctamente.`);
-          }
-      }
+      Alert.alert(
+          'Subiendo en segundo plano',
+          files.length === 1
+              ? 'Puedes cerrar Vault: la subida seguira sola y te avisara al terminar.'
+              : `Puedes cerrar Vault: las ${files.length} subidas seguiran solas y te avisara al terminar.`
+      );
   };
 
   const handlePickDocument = async () => {
@@ -1632,6 +1511,50 @@ function MainApp() {
                 </View>
             )}
 
+            {/* Cola persistente de compartidos (tarea 42) */}
+            {queueEntries.length > 0 && !uploadState.active && (
+                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#1e293b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#334155', elevation: 8, zIndex: 100 }}>
+                    {queueEntries.some((entry) => entry.status === 'failed') ? (
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <Text style={{ color: '#fca5a5', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={2}>
+                                {queueEntries.filter((entry) => entry.status === 'failed').length} subida(s) sin completar, guardadas en Vault
+                            </Text>
+                            <TouchableOpacity
+                                onPress={() => uploadQueue.retryFailed()}
+                                style={{ backgroundColor: '#3b82f6', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
+                            >
+                                <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>Reintentar</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : (
+                        <View>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                                <Text style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={1} ellipsizeMode="middle">
+                                    Subiendo en segundo plano ({queueEntries.length}): {(queueEntries.find((entry) => entry.status === 'uploading') || queueEntries[0]).name}
+                                </Text>
+                                <TouchableOpacity
+                                    onPress={() => {
+                                        Alert.alert('Cancelar subida', 'Se cancelara la subida en curso y se borrara su copia encolada.', [
+                                            { text: 'No', style: 'cancel' },
+                                            { text: 'Si, cancelar', style: 'destructive', onPress: () => uploadQueue.cancelCurrent() }
+                                        ]);
+                                    }}
+                                    style={{ backgroundColor: '#ef4444', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
+                                >
+                                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>✕ Cancelar</Text>
+                                </TouchableOpacity>
+                            </View>
+                            <View style={{ height: 6, backgroundColor: '#334155', borderRadius: 3, overflow: 'hidden' }}>
+                                <View style={{ width: `${Math.min(100, Math.max(0, queueProgress?.percent || 0))}%`, height: '100%', backgroundColor: '#3b82f6' }} />
+                            </View>
+                            <Text style={{ color: '#94a3b8', fontSize: 11, marginTop: 6 }}>
+                                Puedes cerrar la app; seguira subiendo y te avisara al terminar.
+                            </Text>
+                        </View>
+                    )}
+                </View>
+            )}
+
             {/* Subida Flotante */}
             <View style={[styles.fabContainer, { bottom: Math.max(insets.bottom, 15) + 25 }]}>
                 {uploadMenuVisible && (
@@ -2239,7 +2162,7 @@ function MainApp() {
                                 onPress={handleShareUpload}
                                 disabled={shareUploadState.active}
                             >
-                                <Text style={styles.buttonText}>Save</Text>
+                                <Text style={styles.buttonText}>Subir en segundo plano</Text>
                             </TouchableOpacity>
                         </View>
                     </View>

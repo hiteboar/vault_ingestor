@@ -1,7 +1,7 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
 import * as FileSystem from 'expo-file-system/legacy';
-import { startUpload, onProgress, onCompleted, onError, cancelUpload } from 'rn-background-upload';
+import { startUpload, onProgress, onCompleted, onError, onCancelled, cancelUpload } from 'rn-background-upload';
 
 const TOKEN_KEY = 'vault_device_token';
 const URL_KEY = 'vault_server_url';
@@ -356,7 +356,7 @@ export const uploadFileChunked = async (uri, name, mimeType, folder, originalDat
  * Direct multipart upload using rn-background-upload with extended 1-hour timeouts
  * for smaller files (< 5MB).
  */
-export const uploadFileDirect = async (uri, name, mimeType, folder, originalDate, onProgressCallback, onCancelCallback) => {
+export const uploadFileDirect = async (uri, name, mimeType, folder, originalDate, onProgressCallback, onCancelCallback, options = {}) => {
     const { url, token } = await getConnection();
     if (!url) throw new Error('Not connected');
 
@@ -372,11 +372,13 @@ export const uploadFileDirect = async (uri, name, mimeType, folder, originalDate
         let progressSub = null;
         let completeSub = null;
         let errorSub = null;
+        let cancelledSub = null;
 
         const cleanup = () => {
             try { progressSub && progressSub.remove(); } catch (_) {}
             try { completeSub && completeSub.remove(); } catch (_) {}
             try { errorSub && errorSub.remove(); } catch (_) {}
+            try { cancelledSub && cancelledSub.remove(); } catch (_) {}
         };
 
         startUpload({
@@ -389,13 +391,19 @@ export const uploadFileDirect = async (uri, name, mimeType, folder, originalDate
                 'X-Device-Token': token,
             },
             parameters,
-            notification: { enabled: false }, // We use expo-notifications ourselves
+            // Tarea 42: con la cola persistente la notificacion nativa va
+            // activada, porque es la que muestra progreso y fin/fallo aunque
+            // la app este cerrada y el JS ya no exista.
+            notification: options.notification || { enabled: false },
             connectTimeout: 60,
             writeTimeout: 3600,
             readTimeout: 3600,
-            maxRetries: 3,
+            maxRetries: options.maxRetries != null ? options.maxRetries : 3,
         }).then((id) => {
             uploadId = id;
+            if (options.onUploadStarted) {
+                try { options.onUploadStarted(id); } catch (_) {}
+            }
 
             // Expose a cancel function to the caller
             if (onCancelCallback) {
@@ -440,6 +448,12 @@ export const uploadFileDirect = async (uri, name, mimeType, folder, originalDate
                 if (event.id !== uploadId) return;
                 cleanup();
                 reject(new Error(event.error || 'Upload failed'));
+            });
+
+            cancelledSub = onCancelled((event) => {
+                if (event.id !== uploadId) return;
+                cleanup();
+                reject(new Error('Upload cancelled'));
             });
 
         }).catch((err) => {
