@@ -60,6 +60,7 @@ def main():
         metavar="RUTA_VENV",
         help="Ruta a venv existente; usa su python y omite instalación",
     )
+    parser.add_argument('--instalar', action='store_true', help="Forzar instalacion de dependencias")
     parser.add_argument(
         "--conservar",
         action="store_true",
@@ -132,16 +133,16 @@ def main():
             os.chdir(dir_temp)
 
         # 2. Configurar entorno Python y dependencias
-        if args.sin_instalar:
-            python_bin = os.path.join(args.sin_instalar, "bin", "python")
+        venv_defecto = os.path.expanduser('~/sistema-multiagente/entornos/vault_ingestor/venv')
+        ruta_venv = args.sin_instalar or (venv_defecto if not args.instalar and os.path.exists(os.path.join(venv_defecto, 'bin', 'python')) else None)
+        if ruta_venv:
+            python_bin = os.path.join(ruta_venv, 'bin', 'python')
             if not os.path.exists(python_bin):
-                # Intentar ruta en Windows por si acaso
-                python_bin = os.path.join(args.sin_instalar, "Scripts", "python.exe")
+                python_bin = os.path.join(ruta_venv, 'Scripts', 'python.exe')
             if not os.path.exists(python_bin):
-                print(
-                    f"CI LOCAL: ERROR el intérprete en venv '{args.sin_instalar}' no existe"
-                )
+                print(f"CI LOCAL: ERROR venv no valido en {ruta_venv}")
                 sys.exit(2)
+            print(f"Reutilizando venv existente en {ruta_venv}")
         else:
             res_venv = subprocess.run(
                 [sys.executable, "-m", "venv", ".venv"],
@@ -166,7 +167,7 @@ def main():
                 with open(req_path, "w", encoding="utf-8") as f:
                     f.write(contenido_filtrado)
 
-                cmd_pip = [
+                [
                     python_bin,
                     "-m",
                     "pip",
@@ -178,6 +179,7 @@ def main():
                     "120",
                     "--resume-retries",
                     "5",
+                    "--only-binary=:all:",
                     "-r",
                     "requirements.txt",
                 ]
