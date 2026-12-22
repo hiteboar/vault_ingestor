@@ -771,6 +771,23 @@ def _carpeta_item(item, saved_path):
     except Exception:
         return "root"
 
+def _carpeta_de_ruta_media(target_path: Path, base_dir: Path) -> str:
+    try:
+        rel = target_path.relative_to(base_dir)
+        parts = rel.parts
+        if len(parts) < 2:
+            return "root"
+        if parts[0] == "uploaded_files":
+            if len(parts) < 3:
+                return "root"
+            if len(parts[1]) == 4 and parts[1].isascii() and parts[1].isdigit():
+                return "root"
+            return parts[1]
+        return parts[0]
+    except Exception:
+        return "root"
+
+
 @app.get("/api/items")
 async def get_items(
     x_device_token: Optional[str] = Header(None),
@@ -1314,11 +1331,17 @@ async def get_media_file(path: str, x_device_token: Optional[str] = Header(None)
     """Serves a media file with device token validation (via header
     or query parameter, for <img>/<video> compatibility). The path
     must resolve inside the storage directory (tarea 31)."""
-    _require_device(x_device_token or token)
+    device = _require_device(x_device_token or token)
     target_file = _resolve_media_path(path)
     if not target_file:
         raise HTTPException(status_code=404,
                             detail="File not found or access denied")
+    role = device.get("role")
+    allowed = device.get("allowed_folders", [])
+    if role != "admin" and "*" not in allowed:
+        carpeta = _carpeta_de_ruta_media(target_file, SAFE_STORAGE_DIR.resolve())
+        if carpeta not in allowed:
+            raise HTTPException(status_code=403, detail="Acceso denegado")
     return FileResponse(target_file)
 
 @app.post("/api/upload")

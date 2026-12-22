@@ -12,9 +12,11 @@ from core.dedup import HashIndex
 
 ADMIN_TOKEN = "token-admin-123"
 STANDARD_TOKEN = "token-standard-456"
+FAMILIA_TOKEN = "familia-token-test"
 
 ADMIN_HEADERS = {"x-device-token": ADMIN_TOKEN}
 STANDARD_HEADERS = {"x-device-token": STANDARD_TOKEN}
+FAMILIA_HEADERS = {"x-device-token": FAMILIA_TOKEN}
 
 
 class _AuthDePrueba:
@@ -28,6 +30,8 @@ class _AuthDePrueba:
             }
         if token == STANDARD_TOKEN:
             return {"name": "invitado", "role": "standard", "allowed_folders": ["root"]}
+        if token == FAMILIA_TOKEN:
+            return {"name": "familia", "role": "standard", "allowed_folders": ["familia"]}
         return None
 
 
@@ -165,6 +169,28 @@ def test_fichero_media_seguridad(api):
     
     res_estatico = cliente.get("/api/media/api/main.py", headers=ADMIN_HEADERS)
     assert res_estatico.status_code == 404
+
+def test_media_file_allowed_folders(api):
+    cliente, api_main, storage = api
+
+    (storage / "uploaded_files/2026/12").mkdir(parents=True, exist_ok=True)
+    (storage / "uploaded_files/2026/12/foto.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+
+    (storage / "uploaded_files/privada").mkdir(parents=True, exist_ok=True)
+    (storage / "uploaded_files/privada/foto.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+
+    (storage / "uploaded_files/familia").mkdir(parents=True, exist_ok=True)
+    (storage / "uploaded_files/familia/foto.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+
+    assert cliente.get("/api/media/file/uploaded_files/foto.jpg", headers=STANDARD_HEADERS).status_code == 200
+    assert cliente.get("/api/media/file/uploaded_files/foto.jpg", headers=FAMILIA_HEADERS).status_code == 403
+    assert cliente.get("/api/media/file/uploaded_files/2026/12/foto.jpg", headers=STANDARD_HEADERS).status_code == 200
+    assert cliente.get("/api/media/file/uploaded_files/privada/foto.jpg", headers=STANDARD_HEADERS).status_code == 403
+    assert cliente.get("/api/media/file/uploaded_files/privada/foto.jpg", headers=ADMIN_HEADERS).status_code == 200
+    assert cliente.get("/api/media/file/uploaded_files//privada/foto.jpg", headers=STANDARD_HEADERS).status_code == 403
+    assert cliente.get("/api/media/file/uploaded_files/2026/../privada/foto.jpg", headers=STANDARD_HEADERS).status_code == 403
+    assert cliente.get("/api/media/file/uploaded_files/familia/foto.jpg", headers=FAMILIA_HEADERS).status_code == 200
+
 
 def test_deploy_to_pi_sin_contraseñas_literales():
     ruta_deploy = Path(__file__).parent / "deploy_to_pi.py"
