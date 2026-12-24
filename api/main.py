@@ -1270,6 +1270,13 @@ async def delete_device(device_id: str, x_device_token: Optional[str] = Header(N
     return {"revoked": True}
 
 
+@app.post("/api/auth/devices/revoke-others")
+async def revoke_other_devices(x_device_token: Optional[str] = Header(None)):
+    device = _require_admin(x_device_token)
+    revoked = auth.revoke_other_devices(x_device_token)
+    return {"revoked": revoked, "kept_id": device.get("id")}
+
+
 @app.get("/api/auth/qr")
 async def get_pairing_qr():
     """Returns a QR code image for mobile pairing."""

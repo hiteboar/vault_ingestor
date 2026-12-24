@@ -253,6 +253,17 @@ class AuthManager:
                 return True
         return False
 
+    def revoke_other_devices(self, current_token: str) -> int:
+        if current_token not in self.linked_devices:
+            return 0
+        current_device = self.linked_devices[current_token]
+        other_tokens = [t for t in self.linked_devices if t != current_token]
+        if not other_tokens:
+            return 0
+        self.linked_devices = {current_token: current_device}
+        self._save(self.state_file, self.linked_devices)
+        return len(other_tokens)
+
     def is_token_valid(self, token: str) -> bool:
         if token in self.linked_devices:
             self.linked_devices[token]["last_seen"] = self._now_iso()
