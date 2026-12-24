@@ -190,6 +190,8 @@ function MainApp() {
   const insets = useSafeAreaInsets();
   const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [avisoConexion, setAvisoConexion] = useState('');
+  const datosCargadosRef = useRef(false);
   const [view, setView] = useState('gallery'); // 'gallery', 'stats', or 'map'
   const [compressedMode, setCompressedMode] = useState(true);
   
@@ -663,9 +665,13 @@ const handleConnectInvite = async () => {
       setFoldersMeta(fMeta || {});
       setLastUpdated(new Date());
       setError('');
+      datosCargadosRef.current = true;
+      setAvisoConexion('');
     } catch (e) {
       if (e.response?.status === 401) {
         handleLogout();
+      } else if (datosCargadosRef.current) {
+        setAvisoConexion('Sin conexión con el servidor. Se muestra la última galería cargada.');
       } else {
         setError('Conexión perdida con el servidor.');
         setConnected(false);
@@ -693,6 +699,8 @@ const handleConnectInvite = async () => {
     await api.clearConnection();
     setUrl('');
     setPin('');
+    datosCargadosRef.current = false;
+    setAvisoConexion('');
     setConnected(false);
   };
 
@@ -1650,6 +1658,19 @@ const handleConnectInvite = async () => {
             </View>
         </View>
       )}
+
+      {avisoConexion ? (
+        <View style={styles.avisoConexion}>
+          <Text style={styles.avisoConexionTexto}>{avisoConexion}</Text>
+          <TouchableOpacity 
+            style={[styles.avisoConexionBoton, loading && { opacity: 0.6 }]} 
+            onPress={() => loadData(true)} 
+            disabled={loading}
+          >
+            <Text style={styles.avisoConexionBotonTexto}>Reintentar</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {/* Folder Selector & Management */}
       {view === 'gallery' && (
@@ -2968,6 +2989,33 @@ const styles = StyleSheet.create({
   buttonScan: { backgroundColor: '#10b981', borderRadius: 12, padding: 18, alignItems: 'center', marginBottom: 20 },
   buttonDisabled: { backgroundColor: '#475569' },
   errorText: { color: '#ef4444', marginBottom: 15, textAlign: 'center', fontWeight: 'bold' },
+  avisoConexion: {
+    backgroundColor: '#1e293b',
+    padding: 12,
+    marginHorizontal: 16,
+    marginTop: 8,
+    borderRadius: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  avisoConexionTexto: {
+    color: '#ffffff',
+    fontSize: 14,
+    flex: 1,
+    marginRight: 8,
+  },
+  avisoConexionBoton: {
+    backgroundColor: '#3b82f6',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  avisoConexionBotonTexto: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingBottom: 15, borderBottomWidth: 1, borderBottomColor: '#1e293b' },
   headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
   folderSelectorContainer: { borderBottomWidth: 1, borderBottomColor: '#1e293b' },

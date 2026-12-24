@@ -22,12 +22,15 @@ export const clearConnection = async () => {
     await SecureStore.deleteItemAsync(URL_KEY);
 };
 
+const TIMEOUT_LLAMADAS_CORTAS_MS = 15000; // Solo llamadas cortas; subidas chunks/background no usan este cliente
+
 const getClient = async () => {
     const { url, token } = await getConnection();
     if (!url) return null;
     
     return axios.create({
         baseURL: url,
+        timeout: TIMEOUT_LLAMADAS_CORTAS_MS,
         headers: {
             'X-Device-Token': token
         }
