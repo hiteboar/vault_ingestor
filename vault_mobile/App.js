@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   StyleSheet, 
   Text, 
@@ -27,9 +27,11 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import * as api from './api';
+import { QrCode } from './qr';
 import * as uploadQueue from './uploadQueue';
 import * as updater from './updater';
 import { AppState } from 'react-native';
+import { Linking, Share } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
 import * as Notifications from 'expo-notifications';
 
@@ -57,6 +59,118 @@ const formatBytes = (bytes, decimals = 2) => {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 };
 
+function safeDecodeURIComponent(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function parseQueryPairs(query) {
+  const params = {};
+  if (!query) return params;
+  const pairs = query.split('&');
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i];
+    if (!pair) continue;
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = safeDecodeURIComponent(pair.slice(0, eqIdx)).trim();
+    const val = safeDecodeURIComponent(pair.slice(eqIdx + 1)).trim();
+    if (key) {
+      params[key] = val;
+    }
+  }
+  return params;
+}
+
+function normalizeBaseUrl(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/\/+$/, '');
+}
+
+function parseInviteLink(texto, depth = 0) {
+  if (depth > 2 || typeof texto !== 'string') return null;
+  const raw = texto.trim();
+  if (!raw) return null;
+
+  if (raw[0] === '{') {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (typeof parsed.deep_link === 'string') {
+      return parseInviteLink(parsed.deep_link, depth + 1);
+    }
+    if (typeof parsed.invite_url === 'string') {
+      return parseInviteLink(parsed.invite_url, depth + 1);
+    }
+    const url = normalizeBaseUrl(parsed.url);
+    const invite = typeof parsed.invite === 'string' ? parsed.invite.trim() : '';
+    if (url && invite) {
+      return { url, invite };
+    }
+    return null;
+  }
+
+  if (/^vault-mobile:\/\/connect\?/i.test(raw)) {
+    const qIdx = raw.indexOf('?');
+    const hashIdx = raw.indexOf('#', qIdx + 1);
+    const query = hashIdx === -1 ? raw.slice(qIdx + 1) : raw.slice(qIdx + 1, hashIdx);
+    const params = parseQueryPairs(query);
+    const url = normalizeBaseUrl(params.url);
+    const invite = params.invite ? params.invite.trim() : '';
+    if (url && invite) {
+      return { url, invite };
+    }
+    return null;
+  }
+
+  const hashIdx = raw.indexOf('#');
+  if (hashIdx !== -1) {
+    const basePart = raw.slice(0, hashIdx);
+    const hashPart = raw.slice(hashIdx + 1);
+    const originMatch = basePart.match(/^(https?:\/\/[^/?#]+)/i);
+    if (originMatch) {
+      const hashParams = parseQueryPairs(hashPart);
+      const invite = hashParams.invite ? hashParams.invite.trim() : '';
+      if (invite) {
+        return { url: originMatch[1], invite };
+      }
+    }
+  }
+
+  return null;
+}
+
+function parseLegacyQr(texto) {
+  if (typeof texto !== 'string') return null;
+  const raw = texto.trim();
+  if (!raw || raw[0] !== '{') return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const url = normalizeBaseUrl(parsed.url);
+  const pin =
+    typeof parsed.pin === 'string'
+      ? parsed.pin.trim()
+      : typeof parsed.pin === 'number'
+        ? String(parsed.pin).trim()
+        : '';
+  if (url && pin) {
+    return { url, pin };
+  }
+  return null;
+}
+
 function MainApp() {
   const insets = useSafeAreaInsets();
   const [connected, setConnected] = useState(false);
@@ -73,6 +187,107 @@ function MainApp() {
   const [permission, requestPermission] = useCameraPermissions();
   const [showScanner, setShowScanner] = useState(false);
   const [scanned, setScanned] = useState(false);
+
+  const [devicesModal, setDevicesModal] = useState(false);
+  const [devices, setDevices] = useState([]);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+
+  const openDevices = async () => {
+    setDevicesModal(true);
+    setDevicesLoading(true);
+    try {
+      const list = await api.fetchDevices();
+      setDevices(Array.isArray(list) ? list : []);
+    } catch (err) {
+      Alert.alert('Error', 'No se pudieron cargar los dispositivos.');
+    } finally {
+      setDevicesLoading(false);
+    }
+  };
+
+  const confirmRevokeDevice = (device) => {
+    const deviceName = device?.name || 'Sin nombre';
+    Alert.alert(
+      'Revocar dispositivo',
+      `¿Deseas revocar el acceso a "${deviceName}"?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Revocar',
+          style: 'destructive',
+          onPress: async () => {
+            setDevicesLoading(true);
+            try {
+              await api.revokeDevice(device.id);
+              const list = await api.fetchDevices();
+              setDevices(Array.isArray(list) ? list : []);
+            } catch (err) {
+              Alert.alert('Error', 'No se pudo revocar el dispositivo.');
+            } finally {
+              setDevicesLoading(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+const [pendingInvite, setPendingInvite] = useState(null);
+const connectedRef = useRef(connected);
+
+useEffect(() => {
+  connectedRef.current = connected;
+}, [connected]);
+
+const handleInviteLink = (texto) => {
+  const inviteData = parseInviteLink(texto);
+  if (!inviteData) return false;
+  if (connectedRef.current) {
+    Alert.alert('Ya estás conectado', 'Este teléfono ya tiene acceso a la galería.');
+    return true;
+  }
+  setPendingInvite(inviteData);
+  setError('');
+  return true;
+};
+
+useEffect(() => {
+  let active = true;
+  Linking.getInitialURL()
+    .then((initialUrl) => {
+      if (active && initialUrl) {
+        handleInviteLink(initialUrl);
+      }
+    })
+    .catch(() => {});
+
+  const subscription = Linking.addEventListener('url', (e) => {
+    if (e && e.url) {
+      handleInviteLink(e.url);
+    }
+  });
+
+  return () => {
+    active = false;
+    subscription.remove();
+  };
+}, []);
+
+const handleConnectInvite = async () => {
+  if (!pendingInvite) return;
+  setError('');
+  setLoading(true);
+  try {
+    const data = await api.exchangeInvite(pendingInvite.url, pendingInvite.invite, 'Mi móvil');
+    await api.saveConnection(pendingInvite.url, data.token);
+    setPendingInvite(null);
+    setConnected(true);
+    await loadData();
+  } catch {
+    setError('La invitación no es válida o ha caducado. Pide una nueva.');
+    setLoading(false);
+  }
+};
 
   // Data & Role state
   const [items, setItems] = useState([]);
@@ -591,18 +806,17 @@ function MainApp() {
   const handleBarcodeScanned = ({ type, data }) => {
     setScanned(true);
     setShowScanner(false);
-    try {
-      const payload = JSON.parse(data);
-      if (payload.url && payload.pin) {
-        setUrl(payload.url);
-        setPin(payload.pin);
-        setError('');
-      } else {
-        setError('QR inválido (Faltan datos).');
-      }
-    } catch (e) {
-        setError('El código QR no es válido para Vault.');
+    if (handleInviteLink(data)) {
+      return;
     }
+    const legacy = parseLegacyQr(data);
+    if (legacy) {
+      setUrl(legacy.url);
+      setPin(legacy.pin);
+      setError('');
+      return;
+    }
+    setError('El código QR no es válido para Vault.');
   };
 
   const processUploads = async (assets) => {
@@ -1293,6 +1507,20 @@ function MainApp() {
           <View style={styles.content}>
             <Text style={styles.title}>Link Vault</Text>
             <Text style={styles.subtitle}>Scan a QR to enter.</Text>
+            {pendingInvite ? (
+              <View style={{ width: '100%', alignItems: 'center', marginBottom: 16 }}>
+                <Text style={[styles.subtitle, { textAlign: 'center', marginBottom: 12 }]}>
+                  Te han invitado a una galería.
+                </Text>
+                <TouchableOpacity
+                  style={[styles.button, loading && styles.buttonDisabled]}
+                  onPress={handleConnectInvite}
+                  disabled={loading}
+                >
+                  <Text style={styles.buttonText}>Conectar mi galería</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
             
             <TouchableOpacity style={styles.buttonScan} onPress={openScanner}>
               <Text style={styles.buttonText}>📷 Scan QR Code</Text>
@@ -1914,6 +2142,24 @@ function MainApp() {
                            </TouchableOpacity>
                        )}
 
+                       {role === 'admin' && (
+                           <TouchableOpacity
+                             style={styles.drawerItem}
+                             onPress={() => {
+                               setDrawerOpen(false);
+                               openDevices();
+                             }}
+                           >
+                             <MaterialCommunityIcons
+                               name="devices"
+                               size={24}
+                               color="#3b82f6"
+                               style={styles.drawerItemIcon}
+                             />
+                             <Text style={styles.drawerItemText}>Dispositivos</Text>
+                           </TouchableOpacity>
+                       )}
+
                        <View style={{flex:1}} />
                        
                        <View style={styles.drawerFooter}>
@@ -1972,37 +2218,154 @@ function MainApp() {
             <Modal visible={true} transparent={true} animationType="slide">
                <View style={styles.modalBg}>
                     <View style={[styles.qrCard, { padding: 30, backgroundColor: '#0f172a', borderColor: '#334155', borderWidth: 1, alignItems: 'center' }]}>
-                        <Text style={[styles.qrTitle, { fontSize: 24, marginBottom: 10, color: '#f8fafc' }]}>Invitation Created</Text>
-                        <Text style={[styles.qrText, { textAlign: 'center', color: '#94a3b8', marginBottom: 20, fontSize: 14 }]}>
-                            The guest must scan this code or enter the data manually.
+                        <Text style={styles.qrTitle}>Invitación creada</Text>
+                        <Text style={styles.qrText}>
+                          La otra persona escanea este código o abre el enlace y pulsa Conectar mi galería.
                         </Text>
-                        
-                        <View style={{ backgroundColor: '#fff', padding: 10, borderRadius: 12, marginBottom: 20 }}>
-                            <Image 
-                                source={{ uri: `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(JSON.stringify({url: inviteData.url, pin: inviteData.pin}))}` }} 
-                                style={{ width: 180, height: 180 }} 
-                                resizeMode="contain"
-                            />
+                        <View style={{ backgroundColor: '#ffffff', padding: 16, borderRadius: 12, marginVertical: 12, alignItems: 'center' }}>
+                          <QrCode value={inviteData?.deep_link || ''} size={200} />
                         </View>
-
-                        <View style={{ width: '100%', backgroundColor: '#1e293b', padding: 15, borderRadius: 12, marginBottom: 20, borderColor: '#334155', borderWidth: 1 }}>
-                            <Text style={{ color: '#64748b', fontSize: 12, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 5 }}>Server URL</Text>
-                            <Text style={{ color: '#60a5fa', fontSize: 16, fontWeight: '500', marginBottom: 15, textAlign: 'center' }} numberOfLines={2} adjustsFontSizeToFit>
-                                {inviteData.url}
-                            </Text>
-
-                            <Text style={{ color: '#64748b', fontSize: 12, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 5 }}>Access PIN</Text>
-                            <Text style={{ color: '#10b981', fontSize: 32, fontWeight: 'bold', letterSpacing: 4, textAlign: 'center' }}>
-                                {inviteData.pin}
-                            </Text>
-                        </View>
-
-                        <TouchableOpacity style={{ width: '100%', padding: 16, backgroundColor: '#3b82f6', borderRadius: 8, alignItems: 'center' }} onPress={() => setInviteModal(false)}>
-                            <Text style={{color:'#fff', fontWeight:'bold', fontSize: 16}}>Accept</Text>
+                        <Text style={[styles.qrText, { fontWeight: 'bold', marginTop: 8 }]}>Código manual</Text>
+                        <Text style={[styles.title, { fontSize: 28, letterSpacing: 4, marginVertical: 4 }]}>
+                          {inviteData?.pin}
+                        </Text>
+                        <TouchableOpacity
+                          style={[styles.button, { marginTop: 16, width: '100%' }]}
+                          onPress={() => Share.share({ message: inviteData?.invite_url || '' })}
+                        >
+                          <Text style={styles.buttonText}>Compartir enlace</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.button, { backgroundColor: '#555555', marginTop: 8, width: '100%' }]}
+                          onPress={() => setInviteModal(false)}
+                        >
+                          <Text style={styles.buttonText}>Cerrar</Text>
                         </TouchableOpacity>
                     </View>
                </View>
             </Modal>
+       )}
+
+       {devicesModal && (
+         <Modal
+           transparent
+           animationType="fade"
+           visible={devicesModal}
+           onRequestClose={() => setDevicesModal(false)}
+         >
+           <View style={styles.modalBg}>
+             <View
+               style={[
+                 styles.promptCard,
+                 { backgroundColor: '#0f172a', maxHeight: '80%', width: '92%' },
+               ]}
+             >
+               <Text style={[styles.promptTitle, { color: '#f8fafc' }]}>
+                 Dispositivos conectados
+               </Text>
+
+               {devicesLoading ? (
+                 <Text
+                   style={[
+                     styles.promptSub,
+                     { color: '#94a3b8', textAlign: 'center', marginVertical: 20 },
+                   ]}
+                 >
+                   Cargando…
+                 </Text>
+               ) : (
+                 <FlatList
+                   data={devices}
+                   keyExtractor={(item) => String(item.id)}
+                   style={{ marginVertical: 12, maxHeight: 360 }}
+                   ListEmptyComponent={
+                     <Text
+                       style={[
+                         styles.promptSub,
+                         { color: '#94a3b8', textAlign: 'center', marginVertical: 20 },
+                       ]}
+                     >
+                       No hay dispositivos.
+                     </Text>
+                   }
+                   renderItem={({ item }) => {
+                     const folders = Array.isArray(item.allowed_folders)
+                       ? item.allowed_folders.join(', ')
+                       : item.allowed_folders || '—';
+                     const lastActivity = item.last_seen || item.linked_at || '—';
+
+                     return (
+                       <View
+                         style={{
+                           flexDirection: 'row',
+                           alignItems: 'center',
+                           justifyContent: 'space-between',
+                           backgroundColor: '#1e293b',
+                           borderRadius: 10,
+                           padding: 12,
+                           marginBottom: 8,
+                           borderWidth: 1,
+                           borderColor: '#334155',
+                         }}
+                       >
+                         <View style={{ flex: 1, marginRight: 10 }}>
+                           <Text
+                             style={{
+                               color: '#f8fafc',
+                               fontSize: 15,
+                               fontWeight: '600',
+                               marginBottom: 2,
+                             }}
+                           >
+                             {item.name || 'Sin nombre'}
+                           </Text>
+                           <Text style={{ color: '#94a3b8', fontSize: 12 }}>
+                             Rol: {item.role || '—'}
+                           </Text>
+                           <Text style={{ color: '#94a3b8', fontSize: 12 }}>
+                             Carpetas: {folders || '—'}
+                           </Text>
+                           <Text style={{ color: '#94a3b8', fontSize: 12 }}>
+                             Última actividad: {lastActivity}
+                           </Text>
+                         </View>
+
+                         <TouchableOpacity
+                           onPress={() => confirmRevokeDevice(item)}
+                           style={{
+                             backgroundColor: '#7f1d1d',
+                             borderWidth: 1,
+                             borderColor: '#ef4444',
+                             borderRadius: 8,
+                             paddingVertical: 8,
+                             paddingHorizontal: 12,
+                           }}
+                         >
+                           <Text
+                             style={{
+                               color: '#f8fafc',
+                               fontSize: 13,
+                               fontWeight: '600',
+                             }}
+                           >
+                             Revocar
+                           </Text>
+                         </TouchableOpacity>
+                       </View>
+                     );
+                   }}
+                 />
+               )}
+
+               <TouchableOpacity
+                 style={[styles.button, { marginTop: 8 }]}
+                 onPress={() => setDevicesModal(false)}
+               >
+                 <Text style={styles.buttonText}>Cerrar</Text>
+               </TouchableOpacity>
+             </View>
+           </View>
+         </Modal>
        )}
 
        {/* New Folder Modal */}
