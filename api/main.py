@@ -115,6 +115,8 @@ def reinitialize_config():
     except Exception as e:
         print(f"[AUTH_ERROR] Could not create state directory: {e}")
     auth.linked_devices = auth._load(auth.state_file)
+    auth.invites_file = auth_dir / "pending_invites.json"
+    auth.pending_invites = auth._load(auth.invites_file)
     
     hash_index = HashIndex(STORAGE_DIR / "dedup" / "hash_index.json")
     # Reload metadata
@@ -176,7 +178,7 @@ def cleanup_orphaned_chunks(max_age_seconds: int = 7200):
 async def verify_device(x_device_token: Optional[str] = Header(None)):
     """Simple security check for linked devices."""
     if not x_device_token or not auth.is_token_valid(x_device_token):
-        raise HTTPException(status_code=401, detail="Unauthorized: Device not linked")
+        raise HTTPException(status_code=401, detail="No autorizado")
     return x_device_token
 
 def _require_device(token: Optional[str]) -> dict:
@@ -184,7 +186,7 @@ def _require_device(token: Optional[str]) -> dict:
     device = auth.get_device_info(token) if token else None
     if not device:
         raise HTTPException(status_code=401,
-                            detail="Dispositivo no autorizado")
+                            detail="No autorizado")
     return device
 
 
@@ -539,7 +541,8 @@ async def startup_event():
     # Lanzar worker de pre-generación en segundo plano (sin esperar)
     asyncio.create_task(pre_generate_thumbnails_worker())
     
-    if os.getenv("ENABLE_REMOTE_ACCESS", "false").lower() == "true":
+    # No lanzar cloudflared cuando Tailscale Funnel ya ofrece una URL .ts.net estable
+    if os.getenv("ENABLE_REMOTE_ACCESS", "false").lower() == "true" and ".ts.net" not in os.getenv("PUBLIC_URL", ""):
         import threading
         import subprocess
         
@@ -665,7 +668,7 @@ def update_folder_meta(folder_name: str):
         print(f"[META] Error writing .meta.json: {e}")
 
 @app.get("/api/folders")
-async def list_folders(x_device_token: str = Header(...)):
+async def list_folders(x_device_token: Optional[str] = Header(None)):
     """Returns the list of folders available in storage."""
     device = auth.get_device_info(x_device_token)
     if not device:
@@ -694,7 +697,7 @@ async def list_folders(x_device_token: str = Header(...)):
     return sorted(list(set(folders)))
 
 @app.get("/api/folders/meta")
-async def get_folders_meta(x_device_token: str = Header(...)):
+async def get_folders_meta(x_device_token: Optional[str] = Header(None)):
     """Returns the meta-information of all folders (dynamically calculated from cache)."""
     device = auth.get_device_info(x_device_token)
     if not device:
@@ -733,10 +736,12 @@ async def get_folders_meta(x_device_token: str = Header(...)):
     return meta_dict
 
 @app.post("/api/folders")
-async def create_folder(data: FolderCreate, x_device_token: str = Header(...)):
+async def create_folder(data: FolderCreate, x_device_token: Optional[str] = Header(None)):
     """Creates a new physical folder in storage."""
     device = auth.get_device_info(x_device_token)
-    if not device or device.get("role") != "admin":
+    if not device:
+        raise HTTPException(status_code=401, detail="No autorizado")
+    if device.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Only admins can create folders")
         
     # Limpiar el nombre de la carpeta
@@ -902,7 +907,7 @@ async def get_items(
     return JSONResponse(content=page_items, headers=headers)
 
 @app.get("/api/items/{item_id}/info")
-async def get_item_info(item_id: str, x_device_token: str = Header(...)):
+async def get_item_info(item_id: str, x_device_token: Optional[str] = Header(None)):
     device = auth.get_device_info(x_device_token)
     if not device:
         raise HTTPException(status_code=401, detail="Invalid token")
@@ -969,7 +974,7 @@ async def get_item_info(item_id: str, x_device_token: str = Header(...)):
     return info
 
 @app.put("/api/items/{item_id}/gps")
-async def update_item_gps(item_id: str, data: LocationUpdate, x_device_token: str = Header(...)):
+async def update_item_gps(item_id: str, data: LocationUpdate, x_device_token: Optional[str] = Header(None)):
     """Updates the GPS location of an item in the metadata DB and physical file (if supported)."""
     device = auth.get_device_info(x_device_token)
     if not device:
@@ -1152,94 +1157,226 @@ async def update_config(update: ConfigUpdate,
 
 # --- AUTH ENDPOINTS ---
 
+from urllib.parse import quote
+from fastapi import Request
+
+_auth_failures = {}
+_auth_blocked_until = {}
+
+
+def _public_base_url() -> str:
+    public_url = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
+    if public_url:
+        return public_url
+    port = int(os.getenv("API_PORT", "8001"))
+    return f"http://{get_local_ip()}:{port}"
+
+
+def _auth_limit(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client and request.client.host else "unknown"
+
+
+def _auth_rate_check(request: Request) -> None:
+    ip = _client_ip(request)
+    now = time.time()
+    blocked_until = _auth_blocked_until.get(ip, 0.0)
+    if blocked_until > now:
+        raise HTTPException(status_code=429, detail="Demasiados intentos")
+    if blocked_until:
+        _auth_blocked_until.pop(ip, None)
+    window = _auth_limit("VAULT_AUTH_WINDOW_SECONDS", 300)
+    cutoff = now - window
+    recent = [t for t in _auth_failures.get(ip, []) if t >= cutoff]
+    if recent:
+        _auth_failures[ip] = recent
+    else:
+        _auth_failures.pop(ip, None)
+
+
+def _auth_rate_fail(request: Request, endpoint: str) -> None:
+    ip = _client_ip(request)
+    now = time.time()
+    window = _auth_limit("VAULT_AUTH_WINDOW_SECONDS", 300)
+    max_attempts = _auth_limit("VAULT_AUTH_MAX_ATTEMPTS", 10)
+    block_seconds = _auth_limit("VAULT_AUTH_BLOCK_SECONDS", 900)
+    cutoff = now - window
+    recent = [t for t in _auth_failures.get(ip, []) if t >= cutoff]
+    recent.append(now)
+    _auth_failures[ip] = recent
+    if len(recent) >= max_attempts:
+        _auth_blocked_until[ip] = now + block_seconds
+    try:
+        entry = {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+            "action": "auth_rejected",
+            "ip": ip,
+            "endpoint": endpoint,
+        }
+        with open(AUDIT_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+    except Exception:
+        pass
+
+
+def _auth_rate_ok(request: Request) -> None:
+    ip = _client_ip(request)
+    _auth_failures.pop(ip, None)
+    _auth_blocked_until.pop(ip, None)
+
+
+@app.get("/api/health")
+async def health():
+    return {"status": "ok"}
+
+
 @app.get("/api/auth/request")
 async def request_pairing(recovery: Optional[str] = Query(None)):
     """Generates a Master PIN for the mobile app to link. Only allowed if no admin exists or via recovery token."""
-    
     is_recovery = False
     if recovery and RECOVERY_FILE.exists():
         if recovery == RECOVERY_FILE.read_text().strip():
             is_recovery = True
-            
+
     if auth.get_admins_count() > 0 and not is_recovery:
         raise HTTPException(status_code=403, detail="Admin already registered. Use App to invite.")
-        
+
     pin = auth.generate_pin(role="admin", allowed_folders=["*"])
-    ip = get_local_ip()
-    port = int(os.getenv("API_PORT", "8001"))
-    public_url = os.getenv("PUBLIC_URL")
-    url = public_url if public_url else f"http://{ip}:{port}"
     return {
         "pin": pin,
-        "url": url,
+        "url": _public_base_url(),
         "expires_in": 300,
-        "recovered": is_recovery
+        "recovered": is_recovery,
     }
+
 
 class InviteRequest(BaseModel):
     folders: List[str]
+    name: Optional[str] = None
+    expires_minutes: Optional[int] = 60
+
 
 @app.post("/api/auth/invite")
-async def create_invite(data: InviteRequest, x_device_token: str = Header(...)):
+async def create_invite(data: InviteRequest, x_device_token: Optional[str] = Header(None)):
     """Creates a P2P invite for a standard user to a specific folder (Admin only)."""
-    device = auth.get_device_info(x_device_token)
-    if not device or device.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admins can generate invites")
-    
-    pin = auth.generate_pin(role="standard", allowed_folders=data.folders)
-    ip = get_local_ip()
-    port = int(os.getenv("API_PORT", "8001"))
-    public_url = os.getenv("PUBLIC_URL")
-    url = public_url if public_url else f"http://{ip}:{port}"
+    _require_admin(x_device_token)
+    invite = auth.create_invite(
+        name=data.name,
+        allowed_folders=data.folders,
+        role="standard",
+        expires_minutes=data.expires_minutes or 60,
+    )
+    url = _public_base_url()
+    token = invite["invite_token"]
     return {
-        "pin": pin,
+        "pin": invite["pin"],
         "url": url,
-        "expires_in": 300,
-        "folders": data.folders
+        "expires_in": invite["expires_in"],
+        "folders": data.folders,
+        "name": invite.get("name"),
+        "invite_token": token,
+        "invite_url": f"{url}/connect#invite={token}",
+        "deep_link": f"vault-mobile://connect?url={quote(url, safe='')}&invite={token}",
     }
+
+
+class ExchangeRequest(BaseModel):
+    invite_token: str
+    device_name: Optional[str] = None
+
+
+@app.post("/api/auth/exchange")
+async def exchange_invite(request: Request, data: ExchangeRequest):
+    """Exchanges an invite token for a permanent device token."""
+    _auth_rate_check(request)
+    token = auth.redeem_invite(invite_token=data.invite_token, device_name=data.device_name)
+    if not token:
+        _auth_rate_fail(request, "/api/auth/exchange")
+        raise HTTPException(status_code=401, detail="Invitación no válida")
+    _auth_rate_ok(request)
+    device = auth.get_device_info(token) or {}
+    return {
+        "token": token,
+        "role": device.get("role", "standard"),
+        "allowed_folders": device.get("allowed_folders", []),
+        "name": device.get("name"),
+    }
+
+
+class VerifyRequest(BaseModel):
+    pin: str
+    device_name: Optional[str] = None
+
 
 @app.post("/api/auth/verify")
-async def verify_pairing(data: PinVerify):
+async def verify_pairing(request: Request, data: VerifyRequest):
     """Verifies a PIN and returns a permanent device token."""
-    token = auth.verify_pin(data.pin)
+    _auth_rate_check(request)
+    token = auth.redeem_invite(pin=data.pin, device_name=data.device_name) or auth.verify_pin(
+        data.pin, device_name=data.device_name
+    )
     if not token:
-        raise HTTPException(status_code=400, detail="Invalid or expired PIN")
+        _auth_rate_fail(request, "/api/auth/verify")
+        raise HTTPException(status_code=401, detail="Invalid or expired PIN")
+    _auth_rate_ok(request)
     return {"token": token}
 
+
 @app.get("/api/auth/me")
-async def get_me(x_device_token: str = Header(...)):
+async def get_me(x_device_token: Optional[str] = Header(None)):
     """Returns the current user role and allowed folders."""
-    device = auth.get_device_info(x_device_token)
-    if not device:
-        raise HTTPException(status_code=401, detail="Invalid token")
+    device = _require_device(x_device_token)
     return {
         "role": device.get("role", "standard"),
-        "allowed_folders": device.get("allowed_folders", [])
+        "allowed_folders": device.get("allowed_folders", []),
+        "name": device.get("name"),
+        "id": device.get("id"),
     }
+
+
+@app.get("/api/auth/devices")
+async def list_devices(x_device_token: Optional[str] = Header(None)):
+    _require_admin(x_device_token)
+    return {"devices": auth.list_devices()}
+
+
+@app.delete("/api/auth/devices/{device_id}")
+async def delete_device(device_id: str, x_device_token: Optional[str] = Header(None)):
+    _require_admin(x_device_token)
+    if not auth.revoke_device(device_id):
+        raise HTTPException(status_code=404, detail="Device not found")
+    return {"revoked": True}
+
 
 @app.get("/api/auth/qr")
 async def get_pairing_qr():
     """Returns a QR code image for mobile pairing."""
     import qrcode
     from fastapi.responses import Response
-    
+
     # Request a new PIN/Session
     pin_data = await request_pairing()
     qr_content = json.dumps({
         "url": pin_data["url"],
         "pin": pin_data["pin"]
     })
-    
+
     # Generate QR
     qr = qrcode.QRCode(version=1, box_size=10, border=1)
     qr.add_data(qr_content)
     qr.make(fit=True)
     img = qr.make_image(fill_color="black", back_color="white")
-    
+
     img_byte_arr = io.BytesIO()
     img.save(img_byte_arr, format='PNG')
     img_byte_arr.seek(0)
-    
+
     return Response(content=img_byte_arr.getvalue(), media_type="image/png")
 
 # --- MEDIA & UPLOAD ---
@@ -1353,7 +1490,7 @@ async def upload_file(
     filename: Optional[str] = Form(None),
     gps_lat: Optional[float] = Form(None), # Tarea 44
     gps_lon: Optional[float] = Form(None), # Tarea 44
-    x_device_token: str = Header(...)
+    x_device_token: Optional[str] = Header(None)
 ):
     """Securely uploads a file from the mobile app."""
     device = auth.get_device_info(x_device_token)
@@ -1461,7 +1598,7 @@ class ChunkCancelRequest(BaseModel):
 @app.post("/api/upload/chunk/init")
 async def init_chunk_upload(
     req: ChunkInitRequest,
-    x_device_token: str = Header(...)
+    x_device_token: Optional[str] = Header(None)
 ):
     """Initializes a chunked upload session for large files."""
     cleanup_orphaned_chunks()
@@ -1514,7 +1651,7 @@ async def upload_chunk(
     upload_id: str = Form(...),
     chunk_index: int = Form(...),
     chunk: UploadFile = File(...),
-    x_device_token: str = Header(...)
+    x_device_token: Optional[str] = Header(None)
 ):
     """Receives and stores a single chunk of a chunked upload."""
     device = auth.get_device_info(x_device_token)
@@ -1552,7 +1689,7 @@ async def upload_chunk(
 @app.post("/api/upload/chunk/status")
 async def chunk_upload_status(
     req: ChunkCompleteRequest,
-    x_device_token: str = Header(...),
+    x_device_token: Optional[str] = Header(None),
 ):
     """Tarea 43: trozos ya recibidos de una sesion, para reanudar un video
     grande sin empezar de cero. Solo cuentan trozos con el tamano esperado;
@@ -1594,7 +1731,7 @@ async def chunk_upload_status(
 async def complete_chunk_upload(
     req: ChunkCompleteRequest,
     background_tasks: BackgroundTasks,
-    x_device_token: str = Header(...)
+    x_device_token: Optional[str] = Header(None)
 ):
     """Verifies and assembles all uploaded chunks into the final destination file."""
     device = auth.get_device_info(x_device_token)
@@ -1694,7 +1831,7 @@ async def complete_chunk_upload(
 @app.post("/api/upload/chunk/cancel")
 async def cancel_chunk_upload(
     req: ChunkCancelRequest,
-    x_device_token: str = Header(...)
+    x_device_token: Optional[str] = Header(None)
 ):
     """Cancels a chunked upload and immediately cleans up all received chunks."""
     device = auth.get_device_info(x_device_token)
@@ -1708,10 +1845,12 @@ async def cancel_chunk_upload(
     return {"status": "cancelled", "upload_id": req.upload_id}
 
 @app.delete("/api/items/{item_id}")
-async def delete_item(item_id: str, x_device_token: str = Header(...)):
+async def delete_item(item_id: str, x_device_token: Optional[str] = Header(None)):
     """Deletes a file and its metadata (Admin only)."""
     device = auth.get_device_info(x_device_token)
-    if not device or device.get("role") != "admin":
+    if not device:
+        raise HTTPException(status_code=401, detail="No autorizado")
+    if device.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Only admins can delete items")
 
     if not META_LOG.exists():
@@ -1766,10 +1905,12 @@ async def delete_item(item_id: str, x_device_token: str = Header(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.delete("/api/folders/{folder_name}")
-async def delete_folder(folder_name: str, x_device_token: str = Header(...)):
+async def delete_folder(folder_name: str, x_device_token: Optional[str] = Header(None)):
     """Deletes a named folder and all its items (Admin only)."""
     device = auth.get_device_info(x_device_token)
-    if not device or device.get("role") != "admin":
+    if not device:
+        raise HTTPException(status_code=401, detail="No autorizado")
+    if device.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Only admins can delete folders")
     
     if folder_name == "root":
@@ -1918,7 +2059,7 @@ class ZipStreamer:
 @app.post("/api/items/batch-download")
 def batch_download(
     req: BatchDownloadRequest,
-    x_device_token: str = Header(...)
+    x_device_token: Optional[str] = Header(None)
 ):
     """Zips selected items by ID and streams the consolidated archive."""
     import zipfile
@@ -2019,11 +2160,13 @@ class BatchDeleteRequest(BaseModel):
 @app.post("/api/items/batch-delete")
 async def batch_delete(
     req: BatchDeleteRequest,
-    x_device_token: str = Header(...)
+    x_device_token: Optional[str] = Header(None)
 ):
     """Deletes multiple assets and their metadata logs in bulk (Admin only)."""
     device = auth.get_device_info(x_device_token)
-    if not device or device.get("role") != "admin":
+    if not device:
+        raise HTTPException(status_code=401, detail="No autorizado")
+    if device.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Only admins can delete items")
         
     if not req.ids:
