@@ -68,9 +68,10 @@ def register_saved_file(
     """
     file_hash = sha256_file(file_path)
     if hash_index is not None:
+        # Familiar: dedup por carpeta/dueño; admin/bot: global (tarea 30)
         dedup_key = (
-            f"{context or ''}|{owner or ''}|{file_hash}"
-            if context is not None or owner
+            f"{context or ''}|{owner}|{file_hash}"
+            if owner and owner != "admin"
             else file_hash
         )
         existing = hash_index.exists(dedup_key)
