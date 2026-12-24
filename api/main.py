@@ -1103,7 +1103,7 @@ async def get_config(x_device_token: Optional[str] = Header(None)):
     _require_admin(x_device_token)
     return {
         "STORAGE_DIR": os.getenv("STORAGE_DIR", ""),
-        "API_PORT": os.getenv("API_PORT", "8000"),
+        "API_PORT": os.getenv("API_PORT", "8001"),
         "ALLOW_COMPRESSED_PHOTOS": os.getenv("ALLOW_COMPRESSED_PHOTOS", "true"),
         "ENABLE_REMOTE_ACCESS": os.getenv("ENABLE_REMOTE_ACCESS", "false"),
     }
@@ -1166,7 +1166,7 @@ async def request_pairing(recovery: Optional[str] = Query(None)):
         
     pin = auth.generate_pin(role="admin", allowed_folders=["*"])
     ip = get_local_ip()
-    port = int(os.getenv("API_PORT", "8000"))
+    port = int(os.getenv("API_PORT", "8001"))
     public_url = os.getenv("PUBLIC_URL")
     url = public_url if public_url else f"http://{ip}:{port}"
     return {
@@ -1188,7 +1188,7 @@ async def create_invite(data: InviteRequest, x_device_token: str = Header(...)):
     
     pin = auth.generate_pin(role="standard", allowed_folders=data.folders)
     ip = get_local_ip()
-    port = int(os.getenv("API_PORT", "8000"))
+    port = int(os.getenv("API_PORT", "8001"))
     public_url = os.getenv("PUBLIC_URL")
     url = public_url if public_url else f"http://{ip}:{port}"
     return {
@@ -1765,32 +1765,6 @@ async def delete_item(item_id: str, x_device_token: str = Header(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-class FolderNameRequest(BaseModel):
-    name: str
-
-@app.post("/api/folders")
-async def create_folder(req: FolderNameRequest, x_device_token: str = Header(...)):
-    """Creates a new empty folder (Admin only)."""
-    device = auth.get_device_info(x_device_token)
-    if not device or device.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admins can create folders")
-        
-    folder_name = req.name.strip()
-    if not folder_name or folder_name.lower() == "root":
-        raise HTTPException(status_code=400, detail="Invalid folder name")
-        
-    try:
-        base_upload = STORAGE_DIR / "uploaded_files"
-        folder_path = base_upload / folder_name
-        folder_path.mkdir(parents=True, exist_ok=True)
-        
-        # Log Audit
-        log_audit("CREATE_FOLDER", folder_path, device)
-        
-        return {"status": "success", "message": f"Folder {folder_name} created"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
 @app.delete("/api/folders/{folder_name}")
 async def delete_folder(folder_name: str, x_device_token: str = Header(...)):
     """Deletes a named folder and all its items (Admin only)."""
@@ -2108,5 +2082,5 @@ async def batch_delete(
 
 if __name__ == "__main__":
     import uvicorn
-    port = int(os.getenv("API_PORT", "8000"))
+    port = int(os.getenv("API_PORT", "8001"))
     uvicorn.run(app, host="0.0.0.0", port=port)
