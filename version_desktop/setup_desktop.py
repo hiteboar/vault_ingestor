@@ -15,7 +15,7 @@ DEFAULTS = {
     "STORAGE_DIR": "./vault_storage",
     "META_LOG": "./vault_storage/metadata.jsonl",
     "API_HOST": "127.0.0.1",
-    "API_PORT": "8081",
+    "API_PORT": "8001",
 }
 
 def check_dependencies():

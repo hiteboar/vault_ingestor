@@ -40,16 +40,15 @@ prueba fuera del repo; sin tocar la galería real ni desplegar
    Cloudflare Tunnel. Ya en To Do: tarea 31.
 3. **Rendimiento de galería** (`/api/items` devuelve todo, GPS bajo
    demanda, miniaturas al pedirlas). Ya en To Do: tarea 32.
-4. **`POST /api/folders` duplicado** en `api/main.py` (líneas 786 y
-   1698, esquemas `FolderCreate` y `FolderNameRequest` distintos):
-   FastAPI atiende la primera definición y la segunda es inalcanzable;
-   antes de borrar una hay que confirmar qué esquema usan los
-   clientes. Propuesta nueva en el Backlog del proyecto.
-5. **Puertos por defecto inconsistentes** sin `API_PORT` en `.env`:
-   8001 en `app.py` y `run_vault.sh`, 8000 en varios puntos de
-   `api/main.py` (config, pairing, invite, `__main__`) y 8081 en el
-   escritorio (`version_desktop/console_ui.py`). Unificar con
-   cuidado de no romper clientes ya emparejados. Misma propuesta de
-   Backlog que el punto 4.
+4. **`POST /api/folders` duplicado**: resuelto en la tarea 33. Queda
+   una sola definición en `api/main.py`, con `FolderCreate` (`{name}`,
+   el esquema que usa el móvil), saneado del nombre y rechazo de
+   `root`; se eliminó la segunda definición inalcanzable
+   (`FolderNameRequest`, sin saneado).
+5. **Puertos por defecto inconsistentes**: resuelto en la tarea 33.
+   Puerto por defecto único **8001** en servidor (`app.py`,
+   `api/main.py`, `run_vault.sh`, que ahora lee `API_PORT` de `.env`)
+   y escritorio (`version_desktop/`). Un `.env` existente manda: el
+   puerto real de despliegues y clientes emparejados no cambia.
 6. **Warnings de deprecación** (`on_event` → lifespan): sin prisa,
    al tocar el arranque de la API.
