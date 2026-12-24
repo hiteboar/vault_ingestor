@@ -86,7 +86,7 @@ else
     fi
 fi
 
-echo "[*] Waiting for the system to be ready (Cloudflare Tunnel)..."
+echo "[*] Waiting for the system to be ready..."
 sleep 6
 
 if [ -f ".venv/bin/python" ]; then
@@ -95,95 +95,7 @@ else
     PYTHON_EXE="python3"
 fi
 
-$PYTHON_EXE <<EOF
-import urllib.request
-import urllib.error
-import json
-import os
-import time
-
-print("\n[*] Fetching pairing data...")
-try:
-    max_retries = 15
-    for i in range(max_retries):
-        try:
-            req = urllib.request.Request(f"http://localhost:{os.getenv('API_PORT', '8001')}/api/config")
-            with urllib.request.urlopen(req, timeout=2) as response:
-                if response.status == 200:
-                    config_data = json.loads(response.read().decode('utf-8'))
-                    remote_enabled = config_data.get("ENABLE_REMOTE_ACCESS", "false").lower() == "true"
-                    
-                    # Read recovery token if exists
-                    recovery_param = ""
-                    try:
-                        with open("vault_internal/.recovery_token", "r") as f:
-                            recovery_param = "?recovery=" + f.read().strip()
-                    except:
-                        pass
-                        
-                    try:
-                        auth_req = urllib.request.Request(f"http://localhost:{os.getenv('API_PORT', '8001')}/api/auth/request" + recovery_param)
-                        with urllib.request.urlopen(auth_req, timeout=2) as auth_response:
-                            status_code = auth_response.status
-                            auth_body = auth_response.read()
-                    except urllib.error.HTTPError as e:
-                        status_code = e.code
-                        auth_body = e.read()
-                
-                    
-                if status_code == 403:
-                    print("\n" + "="*50)
-                    print("   [!] ADMIN DEVICE ALREADY LINKED")
-                    print("="*50)
-                    print("   You already have a mobile device paired as admin.")
-                    print("   If you want to invite more users, do it from the App.")
-                    print("\n   Lost access on your primary mobile?")
-                    print("   To reset linkings, run this command:")
-                    print("   rm -rf /mnt/vault/.vault/devices.json")
-                    print("   (Or look for the .vault/devices.json file in your STORAGE_DIR)")
-                    print("="*50)
-                    break
-                    
-                elif status_code == 200:
-                    data = json.loads(auth_body.decode('utf-8'))
-                    
-                    # Detect if the URL is remote (not local)
-                    is_remote_url = not any(local in data['url'] for local in ["localhost", "127.0.0.1", "192.168.", "10."])
-                    if remote_enabled and not is_remote_url and i < (max_retries - 2):
-                        print(f"[*] Server is alive but remote tunnel is still being established. Waiting... ({i+1}/{max_retries})")
-                        time.sleep(3)
-                        continue
-                        
-                    print("\n" + "="*50)
-                    print("   SYSTEM READY TO CONNECT!")
-                    print("="*50)
-                    
-                    if data.get("recovered"):
-                        print("   [i] Recovery Mode: Cloudflare URL updated.")
-                        print("       Scan this QR to reconnect your mobile.")
-                        print("-" * 50)
-                        
-                    print(f"   URL: {data['url']}")
-                    print(f"   PIN: {data['pin']}")
-                    print("="*50)
-                    
-                    try:
-                        import qrcode
-                        qr = qrcode.QRCode()
-                        qr.add_data(json.dumps({"url": data["url"], "pin": data["pin"]}))
-                        qr.print_ascii(invert=True)
-                    except:
-                        print("[!] Could not generate text QR. Use the data above.")
-                    
-                    break
-        except Exception:
-            time.sleep(2)
-    else:
-        print("[!] Timeout. The service might be taking too long to start.")
-        print("[*] Check 'app.log' for more details.")
-except Exception as e:
-    print(f"[!] Error connecting to API: {e}")
-EOF
+$PYTHON_EXE scripts/get_access.py
 
 echo ""
 echo "[*] Terminal is no longer blocked. The system continues running in the background."
