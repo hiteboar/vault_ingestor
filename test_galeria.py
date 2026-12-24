@@ -204,10 +204,13 @@ def test_delete_item(dataset_base):
     (cache_dir / "playa_id.webp").write_bytes(b"thumb")
     (cache_dir / "playa_id.jpg").write_bytes(b"thumb")
     
-    # Invitado 403 y archivo sigue
-    resp = c.delete("/api/items/playa_id", headers=INVITADO)
+    # Invitado 403 en ajeno e histórico sin owner; lo propio sí puede (tarea 83)
+    resp = c.delete("/api/items/secreto_id", headers=INVITADO)
     assert resp.status_code == 403
-    assert paths["playa_id"].exists()
+    assert paths["secreto_id"].exists()
+    resp = c.delete("/api/items/raiz_id", headers=INVITADO)
+    assert resp.status_code == 403
+    assert paths["raiz_id"].exists()
     
     # Admin 200 y desaparece archivo, miniaturas y registros
     resp = c.delete("/api/items/playa_id", headers=ADMIN)
