@@ -209,6 +209,7 @@ function MainApp() {
   const [devices, setDevices] = useState([]);
   const [devicesLoading, setDevicesLoading] = useState(false);
   const [currentDeviceId, setCurrentDeviceId] = useState(null);
+  const [privateFolder, setPrivateFolder] = useState(null);
 
   const openDevices = async () => {
     setDevicesModal(true);
@@ -242,6 +243,50 @@ function MainApp() {
               setDevices(Array.isArray(list) ? list : []);
             } catch (err) {
               Alert.alert('Error', 'No se pudo revocar el dispositivo.');
+            } finally {
+              setDevicesLoading(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const toggleDeviceFolder = async (device, folder) => {
+    const base = (device.allowed_folders || []).filter(
+      (f) => f !== '*' && !f.startsWith('privado_')
+    );
+    const next = base.includes(folder)
+      ? base.filter((f) => f !== folder)
+      : [...base, folder];
+    try {
+      await api.updateDeviceFolders(device.id, next);
+      const list = await api.fetchDevices();
+      setDevices(Array.isArray(list) ? list : []);
+    } catch (err) {
+      Alert.alert('Error', 'No se pudieron cambiar las carpetas compartidas.');
+    }
+  };
+
+  const confirmRevokeUser = (device) => {
+    if (!device?.user_id) return;
+    const userName = device?.name || 'Sin nombre';
+    Alert.alert(
+      'Revocar usuario',
+      `¿Deseas revocar el acceso de "${userName}" y todos sus dispositivos?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Revocar',
+          style: 'destructive',
+          onPress: async () => {
+            setDevicesLoading(true);
+            try {
+              await api.revokeUserDevices(device.user_id);
+              const list = await api.fetchDevices();
+              setDevices(Array.isArray(list) ? list : []);
+            } catch (err) {
+              Alert.alert('Error', 'No se pudo revocar el usuario.');
             } finally {
               setDevicesLoading(false);
             }
@@ -410,7 +455,11 @@ const handleConnectInvite = async () => {
   // UI - Drawer & Refresh
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [inviteConfigModal, setInviteConfigModal] = useState(false);
-  const [selectedInviteFolders, setSelectedInviteFolders] = useState(['root']);
+  const [selectedInviteFolders, setSelectedInviteFolders] = useState([]);
+  const [inviteName, setInviteName] = useState('');
+  const [inviteUserId, setInviteUserId] = useState(null);
+  const [inviteUsers, setInviteUsers] = useState([]);
+
   const [lastUpdated, setLastUpdated] = useState(new Date());
 
   // App Update state
@@ -653,8 +702,13 @@ const handleConnectInvite = async () => {
     try {
       const me = await api.getMe();
       setRole(me.role);
-      if (me.role !== 'admin' && me.allowed_folders.length > 0 && currentFolder === 'root') {
-          setCurrentFolder(me.allowed_folders[0]);
+      setPrivateFolder(me.private_folder || null);
+      const allowedFolders = me.allowed_folders || [];
+      if (me.role !== 'admin' && currentFolder === 'root') {
+          const initialFolder = me.private_folder || allowedFolders[0];
+          if (initialFolder) {
+              setCurrentFolder(initialFolder);
+          }
       }
 
       const [itemsList, sysStatus, fMeta] = await Promise.all([
@@ -1345,11 +1399,42 @@ const handleConnectInvite = async () => {
       })
   ).current;
 
+  const openInviteConfig = async () => {
+      setInviteConfigModal(true);
+      setDrawerOpen(false);
+      try {
+          const list = await api.fetchDevices();
+          const seen = new Set();
+          const uniqueUsers = [];
+          for (const d of Array.isArray(list) ? list : []) {
+              if (d.role !== 'admin' && d.user_id && !seen.has(d.user_id)) {
+                  seen.add(d.user_id);
+                  uniqueUsers.push({
+                      user_id: d.user_id,
+                      name: d.name,
+                      private_folder: d.private_folder,
+                  });
+              }
+          }
+          setInviteUsers(uniqueUsers);
+      } catch (e) {
+          setInviteUsers([]);
+      }
+  };
+
   const handleCreateInvite = async () => {
       if (creatingInvite) return;
+      const name = inviteName.trim();
+      if (!inviteUserId && !name) {
+          Alert.alert('Nombre', 'Pon el nombre de la persona invitada.');
+          return;
+      }
       try {
           setCreatingInvite(true);
-          const data = await api.createInvite(selectedInviteFolders);
+          const data = await api.createInvite(selectedInviteFolders, {
+              name: name || undefined,
+              userId: inviteUserId || undefined,
+          });
           setInviteData(data);
           setInviteModal(true);
           setInviteConfigModal(false);
@@ -1694,24 +1779,35 @@ const handleConnectInvite = async () => {
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     style={{ flex: 1 }}
-                    data={['root', ...new Set(items.map(i => {
-                        // Named folders are those where context isn't 'root'
-                        return i.context && i.context !== 'root' ? i.context : null;
-                    }).filter(f => f !== null))]}
+                    data={[
+                        ...new Set([
+                            'root',
+                            ...(privateFolder ? [privateFolder] : []),
+                            ...items
+                                .map((i) => (i.context && i.context !== 'root' ? i.context : null))
+                                .filter(Boolean),
+                        ]),
+                    ]}
                     keyExtractor={(f) => f}
                     renderItem={({ item: f }) => (
-                        <TouchableOpacity 
+                        <TouchableOpacity
                             style={[styles.folderChip, currentFolder === f && styles.folderChipActive]}
                             onPress={() => setCurrentFolder(f)}
                         >
-                            <MaterialCommunityIcons 
-                                name={f === 'root' ? 'calendar-clock' : 'folder-outline'} 
-                                size={16} 
-                                color={currentFolder === f ? '#fff' : '#94a3b8'} 
-                                style={{marginRight: 6}}
+                            <MaterialCommunityIcons
+                                name={
+                                    f === 'root'
+                                        ? 'calendar-clock'
+                                        : f === privateFolder
+                                        ? 'lock-outline'
+                                        : 'folder-outline'
+                                }
+                                size={16}
+                                color={currentFolder === f ? '#fff' : '#94a3b8'}
+                                style={{ marginRight: 6 }}
                             />
                             <Text style={[styles.folderChipText, currentFolder === f && styles.folderChipTextActive]}>
-                                {f === 'root' ? 'Timeline' : f}
+                                {f === 'root' ? 'Timeline' : f === privateFolder ? 'Mi timeline' : f}
                             </Text>
                         </TouchableOpacity>
                     )}
@@ -2236,7 +2332,7 @@ const handleConnectInvite = async () => {
                        {role === 'admin' && (
                            <TouchableOpacity 
                                style={styles.drawerItem} 
-                               onPress={() => { setInviteConfigModal(true); setDrawerOpen(false); }}
+                               onPress={openInviteConfig}
                            >
                                <MaterialCommunityIcons name="account-plus-outline" size={24} color="#10b981" style={styles.drawerItemIcon} />
                                <Text style={styles.drawerItemText}>Invitar User</Text>
@@ -2276,44 +2372,122 @@ const handleConnectInvite = async () => {
            <Modal visible={true} transparent={true} animationType="fade">
                <View style={styles.modalBg}>
                    <View style={styles.promptCard}>
-                       <Text style={styles.promptTitle}>Configure Invitation</Text>
-                       <Text style={styles.promptSub}>Select the folders the guest will have access to:</Text>
-                       
-                       <View style={{maxHeight: 300, marginVertical: 15}}>
-                           <FlatList 
-                               data={['root', ...new Set(items.map(i => i.context).filter(c => c && c !== 'root'))]}
-                               keyExtractor={f => f}
-                               renderItem={({item: f}) => (
-                                   <TouchableOpacity 
-                                       style={[styles.folderSelectItem, selectedInviteFolders.includes(f) && styles.folderSelectItemActive]}
+                       <Text style={styles.promptTitle}>Invitar a la familia</Text>
+
+                       <TextInput
+                           style={[styles.input, inviteUserId && { opacity: 0.5 }]}
+                           value={inviteName}
+                           onChangeText={setInviteName}
+                           placeholder="Nombre de la persona"
+                           placeholderTextColor="#64748b"
+                           editable={!inviteUserId}
+                       />
+
+                       {Array.isArray(inviteUsers) && inviteUsers.length > 0 && (
+                           <ScrollView
+                               horizontal
+                               showsHorizontalScrollIndicator={false}
+                               style={{ marginBottom: 12 }}
+                           >
+                               <TouchableOpacity
+                                   style={[styles.folderChip, !inviteUserId && styles.folderChipActive]}
+                                   onPress={() => setInviteUserId(null)}
+                               >
+                                   <Text style={[styles.folderChipText, !inviteUserId && styles.folderChipTextActive]}>
+                                       Persona nueva
+                                   </Text>
+                               </TouchableOpacity>
+                               {inviteUsers.map((u) => (
+                                   <TouchableOpacity
+                                       key={u.user_id}
+                                       style={[
+                                           styles.folderChip,
+                                           inviteUserId === u.user_id && styles.folderChipActive,
+                                       ]}
+                                       onPress={() => setInviteUserId(u.user_id)}
+                                   >
+                                       <Text
+                                           style={[
+                                               styles.folderChipText,
+                                               inviteUserId === u.user_id && styles.folderChipTextActive,
+                                           ]}
+                                       >
+                                           {u.name}
+                                       </Text>
+                                   </TouchableOpacity>
+                               ))}
+                           </ScrollView>
+                       )}
+
+                       <Text style={styles.promptSub}>
+                           Carpetas compartidas que podrá ver (su Mi timeline se crea sola):
+                       </Text>
+
+                       <View style={{ maxHeight: 240, marginVertical: 15 }}>
+                           <FlatList
+                               data={[
+                                   'root',
+                                   ...new Set(
+                                       items
+                                           .map((i) => i.context)
+                                           .filter((c) => c && c !== 'root' && !c.startsWith('privado_'))
+                                   ),
+                               ]}
+                               keyExtractor={(f) => f}
+                               renderItem={({ item: f }) => (
+                                   <TouchableOpacity
+                                       style={[
+                                           styles.folderSelectItem,
+                                           selectedInviteFolders.includes(f) && styles.folderSelectItemActive,
+                                       ]}
                                        onPress={() => toggleInviteFolder(f)}
                                    >
-                                       <Text style={[styles.folderSelectItemText, selectedInviteFolders.includes(f) && styles.folderSelectItemTextActive]}>
+                                       <Text
+                                           style={[
+                                               styles.folderSelectItemText,
+                                               selectedInviteFolders.includes(f) && styles.folderSelectItemTextActive,
+                                           ]}
+                                       >
                                            {f === 'root' ? 'Timeline (Everything)' : f}
                                        </Text>
-                                       {selectedInviteFolders.includes(f) && <Text style={{color:'#fff'}}>✓</Text>}
+                                       {selectedInviteFolders.includes(f) && <Text style={{ color: '#fff' }}>✓</Text>}
                                    </TouchableOpacity>
                                )}
                            />
                        </View>
 
-                       <View style={{flexDirection:'row', gap: 10}}>
-                           <TouchableOpacity style={[styles.button, {flex:1, backgroundColor:'#334155'}, creatingInvite && {opacity: 0.4}]} onPress={() => setInviteConfigModal(false)} disabled={creatingInvite}>
+                       <View style={{ flexDirection: 'row', gap: 10 }}>
+                           <TouchableOpacity
+                               style={[
+                                   styles.button,
+                                   { flex: 1, backgroundColor: '#334155' },
+                                   creatingInvite && { opacity: 0.4 },
+                               ]}
+                               onPress={() => setInviteConfigModal(false)}
+                               disabled={creatingInvite}
+                           >
                                <Text style={styles.buttonText}>Cancelar</Text>
                            </TouchableOpacity>
-                           <TouchableOpacity 
-                               style={[styles.button, {flex:1}, (selectedInviteFolders.length === 0 || creatingInvite) && styles.buttonDisabled]} 
+                           <TouchableOpacity
+                               style={[
+                                   styles.button,
+                                   { flex: 1 },
+                                   (!(inviteUserId || inviteName.trim()) || creatingInvite) && styles.buttonDisabled,
+                               ]}
                                onPress={handleCreateInvite}
-                               disabled={selectedInviteFolders.length === 0 || creatingInvite}
+                               disabled={!(inviteUserId || inviteName.trim()) || creatingInvite}
                            >
-                               {creatingInvite ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.buttonText}>Generate QR</Text>}
+                               {creatingInvite ? (
+                                   <ActivityIndicator size="small" color="#fff" />
+                               ) : (
+                                   <Text style={styles.buttonText}>Generar QR</Text>
+                               )}
                            </TouchableOpacity>
                        </View>
                    </View>
                </View>
            </Modal>
        )}
-
        {/* Invite Modal (Result) */}
        {inviteModal && inviteData && (
             <Modal visible={true} transparent={true} animationType="slide">
@@ -2407,76 +2581,158 @@ const handleConnectInvite = async () => {
                      </Text>
                    }
                    renderItem={({ item }) => {
-                     const folders = Array.isArray(item.allowed_folders)
-                       ? item.allowed_folders.join(', ')
-                       : item.allowed_folders || '—';
-                     const lastActivity = item.last_seen || item.linked_at || '—';
+                    const allowedList = Array.isArray(item.allowed_folders) ? item.allowed_folders : [];
+                    const folders = Array.isArray(item.allowed_folders)
+                      ? item.allowed_folders
+                          .map((f) => (item.private_folder && f === item.private_folder ? 'Mi timeline' : f))
+                          .join(', ')
+                      : (item.private_folder && item.allowed_folders === item.private_folder
+                          ? 'Mi timeline'
+                          : item.allowed_folders) || '—';
+                    const sharedFolders = [
+                      ...new Set(
+                        items
+                          .map((i) => i.context)
+                          .filter((c) => c && c !== 'root' && !c.startsWith('privado_'))
+                      ),
+                    ];
+                    const lastActivity = item.last_seen || item.linked_at || '—';
                     const isCurrent = item.id === currentDeviceId;
 
-                     return (
-                       <View
-                         style={{
-                           flexDirection: 'row',
-                           alignItems: 'center',
-                           justifyContent: 'space-between',
-                           backgroundColor: '#1e293b',
-                           borderRadius: 10,
-                           padding: 12,
-                           marginBottom: 8,
-                           borderWidth: 1,
-                           borderColor: '#334155',
-                         }}
-                       >
-                         <View style={{ flex: 1, marginRight: 10 }}>
-                           <Text
-                             style={{
-                               color: '#f8fafc',
-                               fontSize: 15,
-                               fontWeight: '600',
-                               marginBottom: 2,
-                             }}
-                           >
-                             {item.name || 'Sin nombre'}
-                           </Text>
-                          {isCurrent && <Text style={{ color: '#4ade80', fontSize: 12, fontWeight: '600' }}>Este dispositivo</Text>}
-                           <Text style={{ color: '#94a3b8', fontSize: 12 }}>
-                             Rol: {item.role || '—'}
-                           </Text>
-                           <Text style={{ color: '#94a3b8', fontSize: 12 }}>
-                             Carpetas: {folders || '—'}
-                           </Text>
-                           <Text style={{ color: '#94a3b8', fontSize: 12 }}>
-                             Última actividad: {lastActivity}
-                           </Text>
-                         </View>
+                    return (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          backgroundColor: '#1e293b',
+                          borderRadius: 10,
+                          padding: 12,
+                          marginBottom: 8,
+                          borderWidth: 1,
+                          borderColor: '#334155',
+                        }}
+                      >
+                        <View style={{ flex: 1, marginRight: 10 }}>
+                          <Text
+                            style={{
+                              color: '#f8fafc',
+                              fontSize: 15,
+                              fontWeight: '600',
+                              marginBottom: 2,
+                            }}
+                          >
+                            {item.name || 'Sin nombre'}
+                          </Text>
+                          {isCurrent && (
+                            <Text style={{ color: '#4ade80', fontSize: 12, fontWeight: '600' }}>
+                              Este dispositivo
+                            </Text>
+                          )}
+                          <Text style={{ color: '#94a3b8', fontSize: 12 }}>
+                            Rol: {item.role || '—'}
+                          </Text>
+                          <Text style={{ color: '#94a3b8', fontSize: 12 }}>
+                            Carpetas: {folders || '—'}
+                          </Text>
+                          {item.role !== 'admin' && sharedFolders.length > 0 && (
+                            <View
+                              style={{
+                                flexDirection: 'row',
+                                flexWrap: 'wrap',
+                                gap: 6,
+                                marginTop: 6,
+                                marginBottom: 4,
+                              }}
+                            >
+                              {sharedFolders.map((f) => {
+                                const active = allowedList.includes(f);
+                                return (
+                                  <TouchableOpacity
+                                    key={f}
+                                    onPress={() => toggleDeviceFolder(item, f)}
+                                    style={{
+                                      paddingHorizontal: 8,
+                                      paddingVertical: 4,
+                                      borderRadius: 12,
+                                      backgroundColor: active ? '#3b82f6' : '#0f172a',
+                                      borderWidth: 1,
+                                      borderColor: active ? '#3b82f6' : '#334155',
+                                    }}
+                                  >
+                                    <Text
+                                      style={{
+                                        color: active ? '#fff' : '#94a3b8',
+                                        fontSize: 11,
+                                        fontWeight: '600',
+                                      }}
+                                    >
+                                      {active ? `✓ ${f}` : f}
+                                    </Text>
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+                          )}
+                          <Text style={{ color: '#94a3b8', fontSize: 12 }}>
+                            Última actividad: {lastActivity}
+                          </Text>
+                        </View>
 
-                         {!isCurrent && (
-                         <TouchableOpacity
-                           onPress={() => confirmRevokeDevice(item)}
-                           style={{
-                             backgroundColor: '#7f1d1d',
-                             borderWidth: 1,
-                             borderColor: '#ef4444',
-                             borderRadius: 8,
-                             paddingVertical: 8,
-                             paddingHorizontal: 12,
-                           }}
-                         >
-                           <Text
-                             style={{
-                               color: '#f8fafc',
-                               fontSize: 13,
-                               fontWeight: '600',
-                             }}
-                           >
-                             Revocar
-                           </Text>
-                         </TouchableOpacity>
-                         )}
-                       </View>
-                     );
-                   }}
-                 />
+                        {!isCurrent && (
+                          <View style={{ gap: 6, alignItems: 'stretch' }}>
+                            <TouchableOpacity
+                              onPress={() => confirmRevokeDevice(item)}
+                              style={{
+                                backgroundColor: '#7f1d1d',
+                                borderWidth: 1,
+                                borderColor: '#ef4444',
+                                borderRadius: 8,
+                                paddingVertical: 8,
+                                paddingHorizontal: 12,
+                                alignItems: 'center',
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: '#f8fafc',
+                                  fontSize: 13,
+                                  fontWeight: '600',
+                                }}
+                              >
+                                Revocar
+                              </Text>
+                            </TouchableOpacity>
+                            {item.user_id && !isCurrent && (
+                              <TouchableOpacity
+                                onPress={() => confirmRevokeUser(item)}
+                                style={{
+                                  backgroundColor: '#450a0a',
+                                  borderWidth: 1,
+                                  borderColor: '#f87171',
+                                  borderRadius: 8,
+                                  paddingVertical: 8,
+                                  paddingHorizontal: 12,
+                                  alignItems: 'center',
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: '#fecaca',
+                                    fontSize: 12,
+                                    fontWeight: '600',
+                                  }}
+                                >
+                                  Revocar usuario
+                                </Text>
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  }}
+                />
                )}
 
                <TouchableOpacity

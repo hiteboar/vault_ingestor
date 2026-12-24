@@ -49,6 +49,8 @@ def process_one(
         hash_index,
         content_type=media.content_type,
         filename_hint=media.suggested_filename,
+        context=context,
+        owner=None,
     )
     if result.is_duplicate:
         return Path(result.existing_path), True, result.existing_path, result.sha256
@@ -69,6 +71,7 @@ def process_one(
             "suggested_filename": media.suggested_filename,
             "received_at": media.received_at.isoformat(),
         },
+        owner=None,
     ))
 
     return saved_path, False, None, result.sha256

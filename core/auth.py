@@ -1,13 +1,23 @@
 import hashlib
 import json
 import os
+import re
 import secrets
 import string
 import time
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional
 
 
+def _slugify(text: Optional[str], fallback: str = "user") -> str:
+    def _clean(value: Optional[str]) -> str:
+        raw = "" if value is None else str(value)
+        normalized = unicodedata.normalize("NFKD", raw)
+        ascii_only = normalized.encode("ascii", "ignore").decode("ascii").lower()
+        return re.sub(r"[^a-z0-9]+", "_", ascii_only).strip("_")[:32].strip("_")
+
+    return _clean(text) or _clean(fallback) or "user"
 class AuthManager:
     def __init__(self, state_dir: Path):
         self.state_dir = state_dir
@@ -110,7 +120,12 @@ class AuthManager:
                 return pin
 
     def _new_device(
-        self, role: str, allowed_folders: List[str], name: Optional[str] = None
+        self,
+        role: str,
+        allowed_folders: List[str],
+        name: Optional[str] = None,
+        user_id: Optional[str] = None,
+        private_folder: Optional[str] = None,
     ) -> str:
         now_iso = self._now_iso()
         used = {
@@ -124,6 +139,8 @@ class AuthManager:
             "name": name or "Dispositivo",
             "role": role,
             "allowed_folders": ["*"] if allowed_folders is None else list(allowed_folders),
+            "user_id": user_id,
+            "private_folder": private_folder,
             "linked_at": now_iso,
             "last_seen": now_iso,
         }
@@ -144,6 +161,8 @@ class AuthManager:
             "role": role,
             "allowed_folders": list(allowed_folders),
             "name": name,
+            "user_id": "admin" if role == "admin" else None,
+            "private_folder": None,
             "expires_at": time.time() + 300,
         }
         return pin
@@ -159,6 +178,8 @@ class AuthManager:
             session.get("role", "admin"),
             session.get("allowed_folders", ["*"]),
             name,
+            user_id=session.get("user_id"),
+            private_folder=session.get("private_folder"),
         )
 
     def create_invite(
@@ -167,11 +188,54 @@ class AuthManager:
         allowed_folders: Optional[List[str]] = None,
         role: str = "standard",
         expires_minutes: int = 60,
+        user_id: Optional[str] = None,
     ) -> Dict:
         now = time.time()
         self._prune_invites(now)
         minutes = max(5, min(1440, int(expires_minutes)))
         folders = ["*"] if allowed_folders is None else list(allowed_folders)
+        all_records = [
+            d
+            for d in list(self.linked_devices.values()) + list(self.pending_invites.values())
+            if isinstance(d, dict)
+        ]
+
+        if role != "standard":
+            assigned_user_id = user_id or ("admin" if role == "admin" else None)
+            private_folder = None
+        else:
+            if user_id:
+                matches = [d for d in all_records if d.get("user_id") == user_id]
+                if not matches:
+                    raise ValueError("user_id desconocido")
+                assigned_user_id = user_id
+                if not name or not str(name).strip():
+                    existing_name = next((d.get("name") for d in matches if d.get("name")), None)
+                    if existing_name:
+                        name = existing_name
+                private_folder = next(
+                    (d.get("private_folder") for d in matches if d.get("private_folder")),
+                    None,
+                )
+                if not private_folder:
+                    private_folder = f"privado_{_slugify(name or assigned_user_id, assigned_user_id)}"
+            else:
+                assigned_user_id = f"usr_{secrets.token_hex(6)}"
+                private_folder = f"privado_{_slugify(name or assigned_user_id, assigned_user_id)}"
+
+            other_private_folders = {
+                d.get("private_folder")
+                for d in all_records
+                if d.get("private_folder") and d.get("user_id") != assigned_user_id
+            }
+            if private_folder in other_private_folders:
+                private_folder = f"{private_folder}_{assigned_user_id[-4:]}"
+
+            if "*" in folders:
+                folders = ["*"]
+            else:
+                folders = [private_folder] + [f for f in folders if f != private_folder and not f.startswith("privado_")]
+
         invite_token = secrets.token_urlsafe(32)
         pin = self._unique_pin()
         expires_in = minutes * 60
@@ -181,6 +245,8 @@ class AuthManager:
             "name": name,
             "role": role,
             "allowed_folders": folders,
+            "user_id": assigned_user_id,
+            "private_folder": private_folder,
             "created_at": now,
             "expires_at": expires_at,
         }
@@ -193,6 +259,8 @@ class AuthManager:
             "name": name,
             "role": role,
             "allowed_folders": folders,
+            "user_id": assigned_user_id,
+            "private_folder": private_folder,
         }
 
     def redeem_invite(
@@ -227,6 +295,8 @@ class AuthManager:
             entry.get("role", "standard"),
             entry.get("allowed_folders", ["*"]),
             name,
+            user_id=entry.get("user_id"),
+            private_folder=entry.get("private_folder"),
         )
 
     def list_devices(self) -> List[Dict]:
@@ -236,6 +306,8 @@ class AuthManager:
                 "name": d.get("name"),
                 "role": d.get("role"),
                 "allowed_folders": d.get("allowed_folders"),
+                "user_id": d.get("user_id"),
+                "private_folder": d.get("private_folder"),
                 "linked_at": d.get("linked_at"),
                 "last_seen": d.get("last_seen"),
             }
@@ -244,6 +316,52 @@ class AuthManager:
         ]
         devices.sort(key=lambda item: item.get("linked_at") or "")
         return devices
+
+    def update_device_folders(
+        self, device_id: str, folders: List[str]
+    ) -> Optional[Dict]:
+        for d in self.linked_devices.values():
+            if isinstance(d, dict) and d.get("id") == device_id:
+                priv = d.get("private_folder")
+                if "*" in folders:
+                    new = ["*"]
+                else:
+                    clean = list(
+                        dict.fromkeys(
+                            f
+                            for f in folders
+                            if f and not f.startswith("privado_") and f != priv
+                        )
+                    )
+                    new = ([priv] if priv else []) + clean
+                d["allowed_folders"] = new
+                self._save(self.state_file, self.linked_devices)
+                return {
+                    "id": d.get("id"),
+                    "name": d.get("name"),
+                    "role": d.get("role"),
+                    "allowed_folders": d.get("allowed_folders"),
+                    "user_id": d.get("user_id"),
+                    "private_folder": d.get("private_folder"),
+                    "linked_at": d.get("linked_at"),
+                    "last_seen": d.get("last_seen"),
+                }
+        return None
+
+    def revoke_user_devices(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        tokens = [
+            token
+            for token, d in self.linked_devices.items()
+            if isinstance(d, dict) and d.get("user_id") == user_id
+        ]
+        if not tokens:
+            return 0
+        for token in tokens:
+            del self.linked_devices[token]
+        self._save(self.state_file, self.linked_devices)
+        return len(tokens)
 
     def revoke_device(self, device_id: str) -> bool:
         for token, d in list(self.linked_devices.items()):
