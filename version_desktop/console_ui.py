@@ -31,7 +31,7 @@ from app import bootstrap # Import startup logic from app.py
 
 # Basic configuration
 API_HOST = os.getenv("API_HOST", "127.0.0.1")
-API_PORT = int(os.getenv("API_PORT", "8081"))
+API_PORT = int(os.getenv("API_PORT", "8001"))
 API_URL = f"http://{API_HOST}:{API_PORT}"
 UI_TITLE = "Vault Ingestor - Management Console & Client"
 
@@ -95,7 +95,7 @@ class Api:
         config = {
             "configured": False,
             "STORAGE_DIR": "",
-            "API_PORT": "8081",
+            "API_PORT": "8001",
             "ENABLE_REMOTE_ACCESS": "true"
         }
         from dotenv import dotenv_values
@@ -132,7 +132,7 @@ class Api:
         if server_started:
             return {"success": True, "message": "Server is already running."}
             
-        port = str(port).strip() or "8081"
+        port = str(port).strip() or "8001"
         storage_dir = str(storage_dir).strip()
         if not storage_dir:
             return {"success": False, "message": "Storage Directory is required."}
@@ -751,7 +751,7 @@ HTML_CONTENT = """
                         
                         <div class="space-y-1.5">
                             <label class="block text-xs font-semibold text-blue-300">Local API Port</label>
-                            <input type="text" id="setup-API_PORT" placeholder="8081" class="w-full bg-slate-900/50 border border-white/10 rounded-xl px-4 py-2.5 text-white text-xs focus:outline-none focus:border-blue-500 transition-colors">
+                            <input type="text" id="setup-API_PORT" placeholder="8001" class="w-full bg-slate-900/50 border border-white/10 rounded-xl px-4 py-2.5 text-white text-xs focus:outline-none focus:border-blue-500 transition-colors">
                         </div>
 
                         <div class="p-4 bg-white/5 rounded-xl border border-white/5 flex items-center justify-between">
@@ -2552,7 +2552,7 @@ HTML_CONTENT = """
                     stoppedState.classList.add('hidden');
                     setupState.classList.remove('hidden');
                     document.getElementById('setup-STORAGE_DIR').value = config.STORAGE_DIR || "";
-                    document.getElementById('setup-API_PORT').value = config.API_PORT || "8081";
+                    document.getElementById('setup-API_PORT').value = config.API_PORT || "8001";
                     document.getElementById('setup-ENABLE_REMOTE_ACCESS').checked = config.ENABLE_REMOTE_ACCESS === 'true';
                 }
             } catch (e) {
@@ -2565,7 +2565,7 @@ HTML_CONTENT = """
             document.getElementById('server-setup-state').classList.remove('hidden');
             window.pywebview.api.get_local_server_config().then(config => {
                 document.getElementById('setup-STORAGE_DIR').value = config.STORAGE_DIR || "";
-                document.getElementById('setup-API_PORT').value = config.API_PORT || "8081";
+                document.getElementById('setup-API_PORT').value = config.API_PORT || "8001";
                 document.getElementById('setup-ENABLE_REMOTE_ACCESS').checked = config.ENABLE_REMOTE_ACCESS === 'true';
             });
         }

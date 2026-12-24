@@ -23,6 +23,16 @@ if [ -f ".env" ]; then
     fi
 fi
 
+# API port: single default 8001; an existing .env wins (tarea 33)
+API_PORT="8001"
+if [ -f ".env" ]; then
+    ENV_PORT=$(grep "^API_PORT=" .env | cut -d '=' -f2)
+    if [ -n "$ENV_PORT" ]; then
+        API_PORT="$ENV_PORT"
+    fi
+fi
+export API_PORT
+
 # Try to apply permissions to STORAGE_DIR (Absolute or relative path)
 case "$STORAGE_DIR" in
     /*) ;; # It's absolute, leave it as is
@@ -89,6 +99,7 @@ $PYTHON_EXE <<EOF
 import urllib.request
 import urllib.error
 import json
+import os
 import time
 
 print("\n[*] Fetching pairing data...")
@@ -96,7 +107,7 @@ try:
     max_retries = 15
     for i in range(max_retries):
         try:
-            req = urllib.request.Request("http://localhost:8001/api/config")
+            req = urllib.request.Request(f"http://localhost:{os.getenv('API_PORT', '8001')}/api/config")
             with urllib.request.urlopen(req, timeout=2) as response:
                 if response.status == 200:
                     config_data = json.loads(response.read().decode('utf-8'))
@@ -111,7 +122,7 @@ try:
                         pass
                         
                     try:
-                        auth_req = urllib.request.Request("http://localhost:8001/api/auth/request" + recovery_param)
+                        auth_req = urllib.request.Request(f"http://localhost:{os.getenv('API_PORT', '8001')}/api/auth/request" + recovery_param)
                         with urllib.request.urlopen(auth_req, timeout=2) as auth_response:
                             status_code = auth_response.status
                             auth_body = auth_response.read()
