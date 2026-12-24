@@ -111,7 +111,7 @@ Expone la lógica de la API FastAPI y la persistencia de metadatos en memoria.
     *   `META_LOG` (Path): Ubicación del archivo de base de datos JSONL (`metadata.jsonl`).
     *   `CACHE_DIR` (Path): Carpeta de caché para miniaturas optimizadas.
     *   `thumb_semaphore` (`asyncio.Semaphore`): Semáforo con límite de 3 generaciones de miniaturas simultáneas.
-*   **Clase `MetadataManager`**:
+*   **Clase `MetadataManager`** (definida en `api/metadata_manager.py`; reexportada en `api.main` con subclase de compatibilidad e instancia `metadata_cache`):
     *   `_cache` (dict): Diccionario en memoria que indexa metadatos estructurados de los archivos (`{item_id: metadata}`).
     *   `load(self)`: Carga el archivo `metadata.jsonl` en memoria. Ejecuta la indexación de archivos físicos en `uploaded_files/` para auto-reparar rutas rotas y deduplicar registros en base a la ubicación real.
     *   `get_item(self, item_id: str) -> Optional[dict]`: Retorna el registro de un archivo.
