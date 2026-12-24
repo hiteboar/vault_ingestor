@@ -41,10 +41,53 @@ export const getMe = async () => {
     return resp.data;
 };
 
-export const createInvite = async (folders) => {
+export const createInvite = async (folders, options = {}) => {
     const client = await getClient();
     if (!client) throw new Error('Not connected');
-    const resp = await client.post('/api/auth/invite', { folders });
+    const body = { folders };
+    if (options.name) {
+        body.name = options.name;
+    }
+    if (options.expiresMinutes) {
+        body.expires_minutes = options.expiresMinutes;
+    }
+    const resp = await client.post('/api/auth/invite', body);
+    return resp.data;
+};
+
+export const exchangeInvite = async (baseUrl, inviteToken, deviceName) => {
+    const url = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+    const resp = await fetch(`${url}/api/auth/exchange`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+            invite_token: inviteToken,
+            device_name: deviceName
+        })
+    });
+
+    if (!resp.ok) {
+        throw new Error(`HTTP Error ${resp.status}`);
+    }
+
+    const data = await resp.json();
+    return data;
+};
+
+export const fetchDevices = async () => {
+    const client = await getClient();
+    if (!client) throw new Error('Not connected');
+    const resp = await client.get('/api/auth/devices');
+    return resp.data.devices || [];
+};
+
+export const revokeDevice = async (deviceId) => {
+    const client = await getClient();
+    if (!client) throw new Error('Not connected');
+    const resp = await client.delete(`/api/auth/devices/${encodeURIComponent(deviceId)}`);
     return resp.data;
 };
 
