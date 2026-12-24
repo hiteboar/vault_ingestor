@@ -264,7 +264,7 @@ class TelegramAdapter:
         chat_id = str(msg.chat_id)
         status_msg = await msg.reply_text(
             "🔄 *Ejecutando run_vault.sh y reiniciando API...*\n"
-            "Esto puede tardar hasta 45 segundos mientras se verifica la conexión y el túnel Cloudflare. Por favor, espera...",
+            "Esto puede tardar hasta 45 segundos mientras se verifica la conexión. Por favor, espera...",
             parse_mode="Markdown"
         )
 
@@ -332,7 +332,7 @@ class TelegramAdapter:
             else:
                 err_msg = "❌ *Error al configurar el acceso*\n\n"
                 if "Timeout" in clean_stdout:
-                    err_msg += "⏳ Tiempo de espera agotado. La API o el túnel Cloudflare tardaron demasiado en responder."
+                    err_msg += "⏳ Tiempo de espera agotado. La API tardó demasiado en responder."
                 else:
                     err_msg += "Ocurrió un error inesperado durante la ejecución del script. Detalles:\n"
                     err_msg += f"```\n{clean_stdout[-300:]}\n{stderr[-300:]}\n```"
