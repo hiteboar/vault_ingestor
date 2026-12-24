@@ -14,7 +14,8 @@ import {
   Alert,
   PanResponder,
   ScrollView,
-  Switch
+  Switch,
+  Platform
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
@@ -36,6 +37,19 @@ import { useShareIntent } from 'expo-share-intent';
 import * as Notifications from 'expo-notifications';
 
 const APP_VERSION = '1.0.6';
+
+const getDeviceName = () => {
+  try {
+    const brand = Platform.constants?.Brand || '';
+    const model = Platform.constants?.Model || '';
+    if (brand || model) {
+      return `${brand} ${model}`.trim();
+    }
+  } catch (e) {
+    // Fallback if Platform.constants is not available
+  }
+  return 'Mi móvil';
+};
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -191,14 +205,16 @@ function MainApp() {
   const [devicesModal, setDevicesModal] = useState(false);
   const [devices, setDevices] = useState([]);
   const [devicesLoading, setDevicesLoading] = useState(false);
+  const [currentDeviceId, setCurrentDeviceId] = useState(null);
 
   const openDevices = async () => {
     setDevicesModal(true);
     setDevicesLoading(true);
     try {
-      const list = await api.fetchDevices();
+      const [list, me] = await Promise.all([api.fetchDevices(), api.getMe()]);
       setDevices(Array.isArray(list) ? list : []);
-    } catch (err) {
+      setCurrentDeviceId(me?.id ?? null);
+    } catch (e) {
       Alert.alert('Error', 'No se pudieron cargar los dispositivos.');
     } finally {
       setDevicesLoading(false);
@@ -228,6 +244,31 @@ function MainApp() {
             }
           },
         },
+      ]
+    );
+  };
+
+  const confirmRevokeOtherDevices = () => {
+    const others = devices.filter(d => d.id !== currentDeviceId).length;
+    if (others === 0) return;
+    Alert.alert(
+      'Revocar dispositivos',
+      '¿Estás seguro de que deseas revocar todos los demás dispositivos?',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Revocar',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.revokeOtherDevices();
+              const list = await api.fetchDevices();
+              setDevices(Array.isArray(list) ? list : []);
+            } catch (e) {
+              Alert.alert('Error', 'No se pudieron revocar los dispositivos.');
+            }
+          }
+        }
       ]
     );
   };
@@ -278,7 +319,7 @@ const handleConnectInvite = async () => {
   setError('');
   setLoading(true);
   try {
-    const data = await api.exchangeInvite(pendingInvite.url, pendingInvite.invite, 'Mi móvil');
+    const data = await api.exchangeInvite(pendingInvite.url, pendingInvite.invite, getDeviceName());
     await api.saveConnection(pendingInvite.url, data.token);
     setPendingInvite(null);
     setConnected(true);
@@ -635,7 +676,7 @@ const handleConnectInvite = async () => {
     setError('');
     setLoading(true);
     try {
-      const token = await api.verifyPin(url, pin);
+      const token = await api.verifyPin(url, pin, getDeviceName());
       await api.saveConnection(url, token);
       setConnected(true);
       await loadData();
@@ -2264,6 +2305,23 @@ const handleConnectInvite = async () => {
                  Dispositivos conectados
                </Text>
 
+              {devices.length > 1 && (
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#7f1d1d',
+                    borderColor: '#ef4444',
+                    borderWidth: 1,
+                    padding: 12,
+                    borderRadius: 8,
+                    alignItems: 'center',
+                    marginBottom: 16
+                  }}
+                  onPress={confirmRevokeOtherDevices}
+                >
+                  <Text style={{ color: '#ffffff', fontWeight: 'bold' }}>Revocar todos menos este</Text>
+                </TouchableOpacity>
+              )}
+
                {devicesLoading ? (
                  <Text
                    style={[
@@ -2293,6 +2351,7 @@ const handleConnectInvite = async () => {
                        ? item.allowed_folders.join(', ')
                        : item.allowed_folders || '—';
                      const lastActivity = item.last_seen || item.linked_at || '—';
+                    const isCurrent = item.id === currentDeviceId;
 
                      return (
                        <View
@@ -2319,6 +2378,7 @@ const handleConnectInvite = async () => {
                            >
                              {item.name || 'Sin nombre'}
                            </Text>
+                          {isCurrent && <Text style={{ color: '#4ade80', fontSize: 12, fontWeight: '600' }}>Este dispositivo</Text>}
                            <Text style={{ color: '#94a3b8', fontSize: 12 }}>
                              Rol: {item.role || '—'}
                            </Text>
@@ -2330,6 +2390,7 @@ const handleConnectInvite = async () => {
                            </Text>
                          </View>
 
+                         {!isCurrent && (
                          <TouchableOpacity
                            onPress={() => confirmRevokeDevice(item)}
                            style={{
@@ -2351,6 +2412,7 @@ const handleConnectInvite = async () => {
                              Revocar
                            </Text>
                          </TouchableOpacity>
+                         )}
                        </View>
                      );
                    }}

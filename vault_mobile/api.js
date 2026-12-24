@@ -91,6 +91,13 @@ export const revokeDevice = async (deviceId) => {
     return resp.data;
 };
 
+export const revokeOtherDevices = async () => {
+  const client = await getClient();
+  if (!client) throw new Error('Not connected');
+  const response = await client.post('/api/auth/devices/revoke-others');
+  return response.data;
+};
+
 export const fetchStatus = async () => {
     const client = await getClient();
     if (!client) throw new Error('Not connected');
@@ -566,23 +573,21 @@ export const uploadFile = async (uri, name, mimeType, folder, originalDate, onPr
 };
 
 
-export const verifyPin = async (baseUrl, pin) => {
-    const url = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-    const resp = await fetch(`${url}/api/auth/verify`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json'
-        },
-        body: JSON.stringify({ pin })
-    });
-    
-    if (!resp.ok) {
-        throw new Error(`HTTP Error ${resp.status}`);
-    }
-    
-    const data = await resp.json();
-    return data.token;
+export const verifyPin = async (baseUrl, pin, deviceName) => {
+  const url = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  const response = await fetch(`${url}/api/auth/verify`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    },
+    body: JSON.stringify({ pin, device_name: deviceName }),
+  });
+  if (!response.ok) {
+    throw new Error(`HTTP error! status: ${response.status}`);
+  }
+  const data = await response.json();
+  return data.token;
 };
 
 export const deleteItem = async (itemId) => {
