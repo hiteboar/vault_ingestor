@@ -31,6 +31,7 @@ import * as api from './api';
 import { QrCode } from './qr';
 import * as uploadQueue from './uploadQueue';
 import * as updater from './updater';
+const { runBulkDelete } = require('./bulkDeleteCore');
 import { AppState } from 'react-native';
 import { Linking, Share } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
@@ -362,6 +363,8 @@ const handleConnectInvite = async () => {
   const [galleryVisible, setGalleryVisible] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedItems, setSelectedItems] = useState(new Set());
+  const [deleting, setDeleting] = useState(false);
+  const [deleteProgress, setDeleteProgress] = useState({ done: 0, total: 0 });
   const [galleryAssets, setGalleryAssets] = useState([]);
   const [selectedGalleryIds, setSelectedGalleryIds] = useState(new Set());
   const [galleryHasNextPage, setGalleryHasNextPage] = useState(true);
@@ -734,38 +737,60 @@ const handleConnectInvite = async () => {
   };
 
   const handleBulkDelete = async () => {
-    if (selectedItems.size === 0) return;
-    
+    if (deleting || selectedItems.size === 0) return;
     Alert.alert(
-        'Eliminar Archivos',
-        `¿Seguro que deseas eliminar ${selectedItems.size} archivos permanentemente?`,
-        [
-            { text: 'Cancelar', style: 'cancel' },
-            { 
-                text: 'Eliminar', 
-                style: 'destructive',
-                onPress: async () => {
-                    try {
-                        setLoading(true);
-                        const ids = Array.from(selectedItems);
-                        for (let i = 0; i < ids.length; i++) {
-                            await api.deleteItem(ids[i]);
-                        }
-                        setSelectedItems(new Set());
-                        setSelectionMode(false);
-                        await loadData();
-                    } catch (e) {
-                        alert('Error al eliminar: ' + e.message);
-                    } finally {
-                        setLoading(false);
-                    }
+      'Eliminar Archivos',
+      `¿Seguro que deseas eliminar ${selectedItems.size} archivos permanentemente?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: async () => {
+            const ids = Array.from(selectedItems);
+            setDeleting(true);
+            setDeleteProgress({ done: 0, total: ids.length });
+            try {
+              const { deletedIds, failed } = await runBulkDelete(
+                ids,
+                (id) => api.deleteItem(id),
+                (p) => {
+                  setDeleteProgress({ done: p.done, total: p.total });
+                  setItems((prev) => prev.filter((it) => !p.deletedIds.includes(it.id)));
+                  setSelectedItems((prev) => {
+                    const n = new Set(prev);
+                    p.deletedIds.forEach((id) => n.delete(id));
+                    return n;
+                  });
                 }
+              );
+              if (failed.length === 0) {
+                setSelectedItems(new Set());
+                setSelectionMode(false);
+                Alert.alert('Eliminados', `${deletedIds.length} archivos eliminados.`);
+              } else {
+                setSelectedItems(new Set(failed.map((f) => f.id)));
+                Alert.alert(
+                  'Eliminación parcial',
+                  `Se eliminaron ${deletedIds.length} de ${ids.length}. No se pudieron eliminar ${failed.length}; quedan seleccionados para reintentar.`
+                );
+              }
+              await loadData();
+              if (failed.length > 0) setSelectedItems(new Set(failed.map((f) => f.id)));
+            } catch (e) {
+              Alert.alert('Error al eliminar', e.message);
+            } finally {
+              setDeleting(false);
+              setDeleteProgress({ done: 0, total: 0 });
             }
-        ]
+          },
+        },
+      ]
     );
   };
 
   const handleBulkDownload = async () => {
+    if (deleting) return;
     if (selectedItems.size === 0) return;
     const { status } = await MediaLibrary.requestPermissionsAsync();
     if (status !== 'granted') {
@@ -1589,16 +1614,16 @@ const handleConnectInvite = async () => {
       {selectionMode ? (
         <View style={[styles.header, { backgroundColor: '#1e293b', paddingTop: Math.max(insets.top, 16) + 10 }]}>
             <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                <TouchableOpacity onPress={() => { setSelectionMode(false); setSelectedItems(new Set()); }} style={{marginRight:15}}>
+                <TouchableOpacity disabled={deleting} onPress={() => { setSelectionMode(false); setSelectedItems(new Set()); }} style={{marginRight:15, opacity: deleting ? 0.4 : 1}}>
                     <MaterialCommunityIcons name="close" size={28} color="#94a3b8" />
                 </TouchableOpacity>
-                <Text style={styles.headerTitle}>{selectedItems.size} seleccionados</Text>
+                {deleting ? (<View style={{flexDirection:'row', alignItems:'center'}}><ActivityIndicator size="small" color="#ef4444" style={{marginRight:8}} /><Text style={styles.headerTitle}>Eliminando… {deleteProgress.done}/{deleteProgress.total}</Text></View>) : (<Text style={styles.headerTitle}>{selectedItems.size} seleccionados</Text>)}
             </View>
             <View style={{flexDirection: 'row', alignItems:'center'}}>
-                <TouchableOpacity onPress={handleBulkDownload} style={{marginRight: 20}}>
+                <TouchableOpacity disabled={deleting} onPress={handleBulkDownload} style={{marginRight: 20, opacity: deleting ? 0.4 : 1}}>
                     <MaterialCommunityIcons name="download" size={28} color="#3b82f6" />
                 </TouchableOpacity>
-                <TouchableOpacity onPress={handleBulkDelete}>
+                <TouchableOpacity disabled={deleting} onPress={handleBulkDelete} style={{opacity: deleting ? 0.4 : 1}}>
                     <MaterialCommunityIcons name="trash-can-outline" size={28} color="#ef4444" />
                 </TouchableOpacity>
             </View>
