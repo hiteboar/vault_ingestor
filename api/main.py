@@ -403,7 +403,9 @@ class MetadataManager:
 metadata_cache = MetadataManager()
 thumb_semaphore = asyncio.Semaphore(3)  # Limit of 3 simultaneous generations
 import threading
-_cache_lock = threading.Lock()  # serializa maintain_cache (tarea 32)
+_cache_lock = threading.Lock()  # protege contador y flag de mantenimiento de caché (tarea 61)
+_cache_cleanup_counter = 0
+_cache_cleanup_running = False
 
 def _thumb_cache_max_mb() -> int:
     try:
@@ -411,6 +413,13 @@ def _thumb_cache_max_mb() -> int:
         return val if val > 0 else 500
     except (ValueError, TypeError):
         return 500
+
+def _thumb_cache_cleanup_every() -> int:
+    try:
+        val = int(os.environ.get("THUMB_CACHE_CLEANUP_EVERY", "50"))
+        return val if val > 0 else 50
+    except (ValueError, TypeError):
+        return 50
 
 def _generate_thumbnail(item_id: str, orig_path: Path) -> Optional[Path]:
     try:
@@ -487,8 +496,7 @@ def _generate_thumbnail(item_id: str, orig_path: Path) -> Optional[Path]:
             out_path = CACHE_DIR / f"{item_id}.jpg"
             im.save(out_path, "JPEG", quality=75)
 
-        with _cache_lock:
-            maintain_cache(CACHE_DIR, _thumb_cache_max_mb())
+        _maybe_schedule_cache_maintenance()
         return out_path
     except Exception:
         return None
@@ -499,6 +507,30 @@ async def _pre_generate_one(item_id: str) -> None:
         return
     async with thumb_semaphore:
         await asyncio.to_thread(_generate_thumbnail, item_id, Path(saved_path))
+
+def _run_cache_maintenance() -> None:
+    global _cache_cleanup_running
+    try:
+        maintain_cache(CACHE_DIR, _thumb_cache_max_mb())
+    finally:
+        with _cache_lock:
+            _cache_cleanup_running = False
+
+def _maybe_schedule_cache_maintenance(force: bool = False) -> bool:
+    global _cache_cleanup_counter, _cache_cleanup_running
+    should_run = False
+    with _cache_lock:
+        if not force:
+            _cache_cleanup_counter += 1
+        if force or _cache_cleanup_counter >= _thumb_cache_cleanup_every():
+            if not _cache_cleanup_running:
+                _cache_cleanup_running = True
+                _cache_cleanup_counter = 0
+                should_run = True
+    if should_run:
+        threading.Thread(target=_run_cache_maintenance, daemon=True).start()
+        return True
+    return False
 
 async def pre_generate_thumbnails_worker() -> None:
     print("[WORKER] Iniciando pre-generación de miniaturas")
@@ -515,7 +547,9 @@ async def pre_generate_thumbnails_worker() -> None:
             await asyncio.sleep(0.5)
     except Exception as e:
         print(f"[WORKER] Error en bucle: {e}")
-    print(f"[WORKER] Finalizado. Generadas: {count}")
+    finally:
+        _maybe_schedule_cache_maintenance(force=True)
+        print(f"[WORKER] Finalizado. Generadas: {count}")
 
 cloudflare_tunnel = None
 
