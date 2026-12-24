@@ -109,4 +109,4 @@ def test_app_js_estatico():
     contenido = app_path.read_text(encoding="utf-8")
     assert "runBulkDelete" in contenido
     assert "Eliminando…" in contenido
-    assert "disabled={deleting}" in contenido
+    assert "disabled={deleting || downloading}" in contenido
