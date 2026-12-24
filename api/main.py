@@ -145,8 +145,44 @@ def maintain_cache(cache_dir: Path, max_size_mb: int = 500):
     except Exception as e:
         print(f"[CACHE_ERROR] Error en mantenimiento: {e}")
 
-def cleanup_orphaned_chunks(max_age_seconds: int = 7200):
-    """Deletes incomplete chunk upload sessions that have been inactive for longer than max_age_seconds."""
+_chunk_cleanup_lock = asyncio.Lock()
+_chunk_cleanup_task = None
+
+def _get_chunk_session_ttl() -> int:
+    val = os.getenv("CHUNK_SESSION_TTL_SECONDS", "86400")
+    try:
+        parsed = int(val)
+        return parsed if parsed > 0 else 86400
+    except ValueError:
+        return 86400
+
+def _get_chunk_cleanup_interval() -> int:
+    val = os.getenv("CHUNK_CLEANUP_INTERVAL_SECONDS", "3600")
+    try:
+        parsed = int(val)
+        return parsed if parsed > 0 else 3600
+    except ValueError:
+        return 3600
+
+async def _run_chunk_cleanup_once():
+    async with _chunk_cleanup_lock:
+        await asyncio.to_thread(cleanup_orphaned_chunks)
+
+async def _chunk_cleanup_worker(interval_seconds=None):
+    if interval_seconds is None:
+        interval_seconds = _get_chunk_cleanup_interval()
+    while True:
+        try:
+            await _run_chunk_cleanup_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        await asyncio.sleep(interval_seconds)
+
+def cleanup_orphaned_chunks(max_age_seconds: int = None):
+    """Limpia sesiones de fragmentos huérfanos o expiradas."""
+    ttl = _get_chunk_session_ttl() if max_age_seconds is None else max_age_seconds
     try:
         if not CHUNKS_DIR.exists():
             return
@@ -167,7 +203,7 @@ def cleanup_orphaned_chunks(max_age_seconds: int = 7200):
                         last_activity = session_dir.stat().st_mtime
                     except Exception:
                         last_activity = now
-                if now - last_activity > max_age_seconds:
+                if now - last_activity > ttl:
                     shutil.rmtree(session_dir, ignore_errors=True)
                     print(f"[CHUNKS] Cleaned up expired upload session: {session_dir.name}")
     except Exception as e:
@@ -519,13 +555,24 @@ async def pre_generate_thumbnails_worker() -> None:
 
 cloudflare_tunnel = None
 
+@app.on_event("shutdown")
+async def shutdown_event():
+    global _chunk_cleanup_task
+    if _chunk_cleanup_task is not None:
+        _chunk_cleanup_task.cancel()
+        try:
+            await _chunk_cleanup_task
+        except asyncio.CancelledError:
+            pass
+        _chunk_cleanup_task = None
+
 @app.on_event("startup")
 async def startup_event():
     # Iniciar caché de metadatos
     metadata_cache.load()
-    
-    # Limpieza de fragmentos huérfanos/expirados de subidas previas
-    cleanup_orphaned_chunks()
+    global _chunk_cleanup_task
+    if _chunk_cleanup_task is None:
+        _chunk_cleanup_task = asyncio.create_task(_chunk_cleanup_worker())
     
     # Generar token de recuperación local
     try:
@@ -1464,7 +1511,6 @@ async def init_chunk_upload(
     x_device_token: str = Header(...)
 ):
     """Initializes a chunked upload session for large files."""
-    cleanup_orphaned_chunks()
     device = auth.get_device_info(x_device_token)
     if not device:
         raise HTTPException(status_code=401, detail="Invalid token")
