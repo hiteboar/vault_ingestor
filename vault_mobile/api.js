@@ -39,14 +39,14 @@ const getClient = async () => {
 
 export const getMe = async () => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.get('/api/auth/me');
     return resp.data;
 };
 
 export const createInvite = async (folders, options = {}) => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const body = { folders };
     if (options.name) {
         body.name = options.name;
@@ -76,7 +76,9 @@ export const exchangeInvite = async (baseUrl, inviteToken, deviceName) => {
     });
 
     if (!resp.ok) {
-        throw new Error(`HTTP Error ${resp.status}`);
+        const error = new Error('La invitación no es válida o ha caducado. Pide una nueva.');
+        error.status = resp.status;
+        throw error;
     }
 
     const data = await resp.json();
@@ -85,49 +87,49 @@ export const exchangeInvite = async (baseUrl, inviteToken, deviceName) => {
 
 export const fetchDevices = async () => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.get('/api/auth/devices');
     return resp.data.devices || [];
 };
 
 export const revokeDevice = async (deviceId) => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.delete(`/api/auth/devices/${encodeURIComponent(deviceId)}`);
     return resp.data;
 };
 
 export const revokeOtherDevices = async () => {
   const client = await getClient();
-  if (!client) throw new Error('Not connected');
+  if (!client) throw new Error('Sin conexión con tu galería.');
   const response = await client.post('/api/auth/devices/revoke-others');
   return response.data;
 };
 
 export const updateDeviceFolders = async (deviceId, folders) => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.patch(`/api/auth/devices/${encodeURIComponent(deviceId)}/folders`, { folders });
     return resp.data;
 };
 
 export const revokeUserDevices = async (userId) => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.delete(`/api/auth/users/${encodeURIComponent(userId)}/devices`);
     return resp.data;
 };
 
 export const fetchStatus = async () => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.get('/api/system/status');
     return resp.data;
 };
 
 export const fetchItems = async (limit, offset) => {
   const client = await getClient();
-  if (!client) throw new Error('Not connected');
+  if (!client) throw new Error('Sin conexión con tu galería.');
   const config = {};
   if (limit !== undefined) {
     config.params = { limit, offset: offset || 0 };
@@ -138,7 +140,7 @@ export const fetchItems = async (limit, offset) => {
 
 export const fetchItemsPage = async (limit = 100, offset = 0) => {
   const client = await getClient();
-  if (!client) throw new Error('Not connected');
+  if (!client) throw new Error('Sin conexión con tu galería.');
   const resp = await client.get('/api/items', {
     params: { limit, offset }
   });
@@ -154,14 +156,14 @@ export const fetchItemsPage = async (limit = 100, offset = 0) => {
 
 export const fetchFoldersMeta = async () => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.get('/api/folders/meta');
     return resp.data;
 };
 
 export const fetchItemInfo = async (itemId) => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.get(`/api/items/${itemId}/info`);
     return resp.data;
 };
@@ -187,7 +189,7 @@ const MAX_CHUNK_RETRIES = 3;
  */
 export const uploadFileChunked = async (uri, name, mimeType, folder, originalDate, onProgressCallback, onCancelCallback, options = {}) => {
     const { url, token } = await getConnection();
-    if (!url) throw new Error('Not connected');
+    if (!url) throw new Error('Sin conexión con tu galería.');
 
     // 1. Determine exact file size
     let totalSize = 0;
@@ -462,7 +464,7 @@ export const uploadFileChunked = async (uri, name, mimeType, folder, originalDat
  */
 export const uploadFileDirect = async (uri, name, mimeType, folder, originalDate, onProgressCallback, onCancelCallback, options = {}) => {
     const { url, token } = await getConnection();
-    if (!url) throw new Error('Not connected');
+    if (!url) throw new Error('Sin conexión con tu galería.');
 
     // rn-background-upload needs an absolute local path, not a file:// URI
     const localPath = uri.startsWith('file://') ? uri.replace('file://', '') : uri;
@@ -542,7 +544,7 @@ export const uploadFileDirect = async (uri, name, mimeType, folder, originalDate
                         resolve({});
                     }
                 } else {
-                    let errorMsg = 'Upload error';
+                    let errorMsg = 'No se pudo subir el archivo';
                     try {
                         const body = JSON.parse(event.responseBody);
                         errorMsg = body.detail || errorMsg;
@@ -554,7 +556,7 @@ export const uploadFileDirect = async (uri, name, mimeType, folder, originalDate
             errorSub = onError((event) => {
                 if (event.id !== uploadId) return;
                 cleanup();
-                reject(new Error(event.error || 'Upload failed'));
+                reject(new Error('No se pudo subir el archivo. Comprueba la conexión.'));
             });
 
             cancelledSub = onCancelled((event) => {
@@ -604,7 +606,9 @@ export const verifyPin = async (baseUrl, pin, deviceName) => {
     body: JSON.stringify({ pin, device_name: deviceName }),
   });
   if (!response.ok) {
-    throw new Error(`HTTP error! status: ${response.status}`);
+    const error = new Error('No se pudo verificar el PIN.');
+    error.status = response.status;
+    throw error;
   }
   const data = await response.json();
   return data.token;
@@ -612,28 +616,28 @@ export const verifyPin = async (baseUrl, pin, deviceName) => {
 
 export const deleteItem = async (itemId) => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.delete(`/api/items/${itemId}`);
     return resp.data;
 };
 
 export const fetchFolders = async () => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.get('/api/folders');
     return resp.data;
 };
 
 export const createFolder = async (folderName) => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.post(`/api/folders`, { name: folderName });
     return resp.data;
 };
 
 export const deleteFolder = async (folderName) => {
     const client = await getClient();
-    if (!client) throw new Error('Not connected');
+    if (!client) throw new Error('Sin conexión con tu galería.');
     const resp = await client.delete(`/api/folders/${folderName}`);
     return resp.data;
 };

@@ -671,8 +671,8 @@ const handleConnectInvite = async () => {
     if (hasShareIntent && shareIntent && shareIntent.files && shareIntent.files.length > 0) {
       if (!connected) {
         Alert.alert(
-          'Not Connected',
-          'Please link this device to your Vault Storage system first in order to share files.',
+          'Sin conexión',
+          'Vincula primero este teléfono a tu galería Vault para poder compartir archivos.',
           [{ text: 'OK', onPress: () => resetShareIntent() }]
         );
         return;
@@ -753,7 +753,15 @@ const handleConnectInvite = async () => {
       setConnected(true);
       await loadData();
     } catch (e) {
-      setError('Link error. Check URL and PIN or permissions.');
+      if (e && (e.status === 401 || e.status === 403)) {
+        setError('PIN incorrecto o caducado. Comprueba el PIN e inténtalo de nuevo.');
+      } else if (e && e.status >= 500) {
+        setError('El servidor ha respondido con un error. Inténtalo de nuevo en unos minutos.');
+      } else if (e && e.status) {
+        setError('El servidor ha rechazado la vinculación. Comprueba la URL y el PIN.');
+      } else {
+        setError('No se pudo conectar con el servidor. Comprueba la URL y tu conexión.');
+      }
     } finally {
       setLinking(false);
     }
@@ -772,7 +780,7 @@ const handleConnectInvite = async () => {
     if (!permission?.granted) {
       const result = await requestPermission();
       if (!result.granted) {
-         setError('Camera permission is required for scanning.');
+         setError('Se necesita permiso de cámara para escanear el QR. Actívalo en Ajustes.');
          return;
       }
     }
@@ -784,12 +792,12 @@ const handleConnectInvite = async () => {
     if (!previewItem) return;
     
     Alert.alert(
-        'Delete File',
-        'Are you sure you want to delete this file permanently?',
+        'Eliminar archivo',
+        '¿Seguro que quieres eliminar este archivo para siempre?',
         [
-            { text: 'Cancel', style: 'cancel' },
+            { text: 'Cancelar', style: 'cancel' },
             { 
-                text: 'Delete', 
+                text: 'Eliminar', 
                 style: 'destructive',
                 onPress: async () => {
                     try {
@@ -798,7 +806,7 @@ const handleConnectInvite = async () => {
                         setPreviewItem(null);
                         await loadData();
                     } catch (e) {
-                        alert('Delete error: ' + e.message);
+                        Alert.alert('No se pudo eliminar', 'El archivo sigue en tu galería. Comprueba la conexión e inténtalo de nuevo.');
                     } finally {
                         setLoading(false);
                     }
@@ -894,7 +902,7 @@ const handleConnectInvite = async () => {
         setSelectionMode(false);
         Alert.alert('Descarga Completa', `Se guardaron ${downloadedCount} archivos en tu galería.`);
     } catch (e) {
-        alert('Error al descargar: ' + e.message);
+        Alert.alert('No se pudo descargar', 'Comprueba la conexión y el espacio libre e inténtalo de nuevo.');
     } finally {
         setDownloading(false);
         setDownloadProgress({ done: 0, total: 0 });
@@ -905,12 +913,12 @@ const handleConnectInvite = async () => {
       if (currentFolder === 'root' || deletingFolder) return;
       
       Alert.alert(
-          'Delete Folder',
-          `Are you sure you want to delete folder "${currentFolder}" and ALL its physical files?`,
+          'Eliminar carpeta',
+          `¿Seguro que quieres eliminar la carpeta "${currentFolder}" y TODOS sus archivos físicos? Esta acción no se puede deshacer.`,
           [
-              { text: 'Cancel', style: 'cancel' },
+              { text: 'Cancelar', style: 'cancel' },
               { 
-                  text: 'Delete All', 
+                  text: 'Eliminar todo', 
                   style: 'destructive',
                   onPress: async () => {
                         try {
@@ -919,7 +927,7 @@ const handleConnectInvite = async () => {
                             setCurrentFolder('root');
                             await loadData();
                         } catch (e) {
-                            alert('Error deleting folder: ' + e.message);
+                            Alert.alert('No se pudo eliminar la carpeta', 'La carpeta sigue como estaba. Comprueba la conexión e inténtalo de nuevo.');
                         } finally {
                             setDeletingFolder(false);
                         }
@@ -939,7 +947,7 @@ const handleConnectInvite = async () => {
           setNewFolderModal(false);
           await loadData();
       } catch (e) {
-          alert('Error creating folder: ' + e.message);
+          Alert.alert('No se pudo crear la carpeta', 'Comprueba que el nombre no exista ya y que haya conexión.');
       } finally {
           setCreatingFolder(false);
       }
@@ -1221,14 +1229,14 @@ const handleConnectInvite = async () => {
       if (fallos.length) {
           Alert.alert(
               'Subiendo en segundo plano',
-              `Se encolaron ${encoladas} de ${files.length} archivos. No se pudieron copiar: ${fallos.map((f) => f.name).join(', ')}. El resto seguira solo y te avisara al terminar.`
+              `Se encolaron ${encoladas} de ${files.length} archivos. No se pudieron copiar: ${fallos.map((f) => f.name).join(', ')}. El resto seguirá solo y te avisará al terminar.`
           );
       } else {
           Alert.alert(
               'Subiendo en segundo plano',
               files.length === 1
-                  ? 'Puedes cerrar Vault: la subida seguira sola y te avisara al terminar.'
-                  : `Puedes cerrar Vault: las ${files.length} subidas seguiran solas y te avisara al terminar.`
+                  ? 'Puedes cerrar Vault: la subida seguirá sola y te avisará al terminar.'
+                  : `Puedes cerrar Vault: las ${files.length} subidas seguirán solas y te avisará al terminar.`
           );
       }
   };
@@ -1337,7 +1345,7 @@ const handleConnectInvite = async () => {
         const src = await api.getMediaUrl(item);
         setPreviewSrc(src);
     } catch (e) {
-        setPreviewError("Could not get file URL");
+        setPreviewError("No se pudo abrir el archivo. Comprueba la conexión e inténtalo de nuevo.");
     }
   };
 
@@ -1348,7 +1356,7 @@ const handleConnectInvite = async () => {
         const downloadRes = await FileSystem.downloadAsync(previewSrc.uri, fileUri, { headers: previewSrc.headers });
         await Sharing.shareAsync(downloadRes.uri);
     } catch (e) {
-        alert('Download error: ' + e.message);
+        Alert.alert('No se pudo descargar', 'Comprueba la conexión e inténtalo de nuevo.');
     }
   };
 
@@ -1377,7 +1385,7 @@ const handleConnectInvite = async () => {
           const info = await api.fetchItemInfo(previewItem.id);
           setFileInfo(info);
       } catch (e) {
-          alert('Error getting info: ' + e.message);
+          Alert.alert('Sin información', 'No se pudo cargar la información del archivo. Comprueba la conexión.');
       } finally {
           setInfoLoading(false);
       }
@@ -1440,7 +1448,7 @@ const handleConnectInvite = async () => {
           setInviteConfigModal(false);
           setDrawerOpen(false);
       } catch (e) {
-          alert('Error creating invitation: ' + e.message);
+          Alert.alert('No se pudo crear la invitación', 'Comprueba la conexión e inténtalo de nuevo.');
       } finally {
           setCreatingInvite(false);
       }
@@ -1667,7 +1675,7 @@ const handleConnectInvite = async () => {
             <View style={styles.scannerOverlay}>
                <View style={styles.scannerBox} />
                <TouchableOpacity style={[styles.buttonCancelScanner, { bottom: Math.max(insets.bottom, 20) + 20 }]} onPress={() => setShowScanner(false)}>
-                 <Text style={styles.buttonText}>Cancel Scan</Text>
+                 <Text style={styles.buttonText}>Cancelar escaneo</Text>
                </TouchableOpacity>
             </View>
           </View>
@@ -1678,8 +1686,8 @@ const handleConnectInvite = async () => {
         <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
           <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
           <View style={styles.content}>
-            <Text style={styles.title}>Link Vault</Text>
-            <Text style={styles.subtitle}>Scan a QR to enter.</Text>
+            <Text style={styles.title}>Vincular Vault</Text>
+            <Text style={styles.subtitle}>Escanea un QR para entrar.</Text>
             {pendingInvite ? (
               <View style={{ width: '100%', alignItems: 'center', marginBottom: 16 }}>
                 <Text style={[styles.subtitle, { textAlign: 'center', marginBottom: 12 }]}>
@@ -1696,18 +1704,18 @@ const handleConnectInvite = async () => {
             ) : null}
             
             <TouchableOpacity style={styles.buttonScan} onPress={openScanner}>
-              <Text style={styles.buttonText}>📷 Scan QR Code</Text>
+              <Text style={styles.buttonText}>📷 Escanear código QR</Text>
             </TouchableOpacity>
   
-            <View style={styles.divider}><Text style={styles.dividerText}>OR MANUALLY</Text></View>
+            <View style={styles.divider}><Text style={styles.dividerText}>O MANUALMENTE</Text></View>
   
-            <TextInput style={styles.input} placeholder="Server URL" placeholderTextColor="#64748b" value={url} onChangeText={setUrl} autoCapitalize="none"/>
+            <TextInput style={styles.input} placeholder="URL del servidor" placeholderTextColor="#64748b" value={url} onChangeText={setUrl} autoCapitalize="none"/>
             <TextInput style={styles.inputPin} placeholder="PIN" placeholderTextColor="#3b82f6" value={pin} onChangeText={setPin} keyboardType="numeric" maxLength={6}/>
             
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
   
             <TouchableOpacity style={[styles.button, (!url || !pin || linking) && styles.buttonDisabled]} onPress={handleLink} disabled={!url || !pin || linking}>
-              {linking ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.buttonText}>Link</Text>}
+              {linking ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.buttonText}>Vincular</Text>}
             </TouchableOpacity>
           </View>
         </View>
@@ -1743,7 +1751,7 @@ const handleConnectInvite = async () => {
                         <MaterialCommunityIcons name="arrow-left" size={28} color="#3b82f6" />
                     </TouchableOpacity>
                 )}
-                <Text style={styles.headerTitle}>{view === 'stats' ? 'Control Panel' : view === 'map' ? 'Map Explorer' : 'Vault Ingestor'}</Text>
+                <Text style={styles.headerTitle}>{view === 'stats' ? 'Panel de control' : view === 'map' ? 'Mapa' : 'Vault Ingestor'}</Text>
             </View>
             <View style={{flexDirection: 'row', alignItems:'center'}}>
                 <TouchableOpacity onPress={() => loadData(true)} disabled={loading} style={{marginRight: 20}}>
@@ -1860,11 +1868,11 @@ const handleConnectInvite = async () => {
                             <View style={styles.sortMenuDropdown}>
                                 <TouchableOpacity style={styles.sortMenuItem} onPress={() => { setSortMode('time'); setShowSortMenu(false); }}>
                                     <MaterialCommunityIcons name={sortMode === 'time' ? 'check' : 'blank'} size={16} color="#3b82f6" style={{marginRight: 5}}/>
-                                    <Text style={[styles.sortMenuItemText, sortMode === 'time' && {color: '#3b82f6'}]}>By time</Text>
+                                    <Text style={[styles.sortMenuItemText, sortMode === 'time' && {color: '#3b82f6'}]}>Por fecha</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity style={styles.sortMenuItem} onPress={() => { setSortMode('type'); setShowSortMenu(false); }}>
                                     <MaterialCommunityIcons name={sortMode === 'type' ? 'check' : 'blank'} size={16} color="#3b82f6" style={{marginRight: 5}}/>
-                                    <Text style={[styles.sortMenuItemText, sortMode === 'type' && {color: '#3b82f6'}]}>By type</Text>
+                                    <Text style={[styles.sortMenuItemText, sortMode === 'type' && {color: '#3b82f6'}]}>Por tipo</Text>
                                 </TouchableOpacity>
                             </View>
                         )}
@@ -1873,7 +1881,7 @@ const handleConnectInvite = async () => {
                     {role === 'admin' && (
                         <TouchableOpacity onPress={handleDeleteFolder} disabled={deletingFolder} style={[styles.deleteFolderBtn, deletingFolder && { opacity: 0.4 }]}>
                             <MaterialCommunityIcons name="trash-can-outline" size={18} color="#ef4444" />
-                            <Text style={styles.deleteFolderText}>{deletingFolder ? ' Deleting…' : ' Delete Folder'}</Text>
+                            <Text style={styles.deleteFolderText}>{deletingFolder ? ' Eliminando…' : ' Eliminar carpeta'}</Text>
                         </TouchableOpacity>
                     )}
                 </View>
@@ -1892,7 +1900,7 @@ const handleConnectInvite = async () => {
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.gallery}
             renderItem={renderRow}
-            ListEmptyComponent={<Text style={{color:'#64748b', textAlign:'center', marginTop: 50}}>No files in this folder</Text>}
+            ListEmptyComponent={<Text style={{color:'#64748b', textAlign:'center', marginTop: 50}}>No hay archivos en esta carpeta</Text>}
             // OPTIMIZACIONES DE RENDIMIENTO
             windowSize={7} // Renders 3 screens above/below viewport
             maxToRenderPerBatch={10} // Controls how many items are rendered per batch
@@ -1971,9 +1979,9 @@ const handleConnectInvite = async () => {
                                 </Text>
                                 <TouchableOpacity
                                     onPress={() => {
-                                        Alert.alert('Cancelar subida', 'Se cancelara la subida en curso y se borrara su copia encolada.', [
+                                        Alert.alert('Cancelar subida', 'Se cancelará la subida en curso y se borrará su copia encolada.', [
                                             { text: 'No', style: 'cancel' },
-                                            { text: 'Si, cancelar', style: 'destructive', onPress: () => uploadQueue.cancelCurrent() }
+                                            { text: 'Sí, cancelar', style: 'destructive', onPress: () => uploadQueue.cancelCurrent() }
                                         ]);
                                     }}
                                     style={{ backgroundColor: '#ef4444', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
@@ -1990,7 +1998,7 @@ const handleConnectInvite = async () => {
                             </Text>
                             </>); })()}
                             <Text style={{ color: '#94a3b8', fontSize: 11, marginTop: 6 }}>
-                                Puedes cerrar la app; seguira subiendo y te avisara al terminar.
+                                Puedes cerrar la app; seguirá subiendo y te avisará al terminar.
                             </Text>
                         </View>
                     )}
@@ -2003,7 +2011,7 @@ const handleConnectInvite = async () => {
                     <View style={styles.uploadMenu}>
                         <TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument}>
                             <MaterialCommunityIcons name="file-outline" size={20} color="#fff" />
-                            <Text style={styles.uploadMenuText}>Files</Text>
+                            <Text style={styles.uploadMenuText}>Archivos</Text>
                         </TouchableOpacity>
                         <TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia}>
                             <MaterialCommunityIcons name="image-outline" size={20} color="#fff" />
@@ -2046,7 +2054,7 @@ const handleConnectInvite = async () => {
           <View style={styles.statCard}>
              <View style={{flexDirection:'row', alignItems:'center', marginBottom: 10}}>
                 <MaterialCommunityIcons name="harddisk" size={20} color="#94a3b8" style={{marginRight:8}} />
-                <Text style={styles.statLabel}>Disk Usage</Text>
+                <Text style={styles.statLabel}>Uso de disco</Text>
              </View>
              <View style={styles.progressBarBg}>
                 <View style={[styles.progressBarFill, { width: `${status?.disk?.percent || 0}%`, backgroundColor: (status?.disk?.percent > 90 ? '#ef4444' : '#3b82f6') }]} />
@@ -2060,7 +2068,7 @@ const handleConnectInvite = async () => {
           <View style={styles.statCard}>
              <View style={{flexDirection:'row', alignItems:'center', marginBottom: 10}}>
                 <MaterialCommunityIcons name="memory" size={24} color="#94a3b8" style={{marginRight:8}} />
-                <Text style={styles.statLabel}>RAM Usage</Text>
+                <Text style={styles.statLabel}>Uso de RAM</Text>
              </View>
              <View style={styles.progressBarBg}>
                 <View style={[styles.progressBarFill, { width: `${status?.ram?.percent || 0}%`, backgroundColor: (status?.ram?.percent > 85 ? '#f59e0b' : '#10b981') }]} />
@@ -2074,7 +2082,7 @@ const handleConnectInvite = async () => {
           <View style={styles.statCard}>
              <View style={{flexDirection:'row', alignItems:'center', marginBottom: 10}}>
                 <MaterialCommunityIcons name="folder-multiple-image" size={20} color="#94a3b8" style={{marginRight:8}} />
-                <Text style={styles.statLabel}>Files in Vault</Text>
+                <Text style={styles.statLabel}>Archivos en Vault</Text>
              </View>
              <Text style={styles.statValue}>{status?.vault?.file_count || 0}</Text>
              <Text style={styles.statSub}>Total: {formatBytes(status?.vault?.total_size || 0)}</Text>
@@ -2177,7 +2185,7 @@ const handleConnectInvite = async () => {
                                           onLoadEnd={() => setPreviewLoading(false)}
                                           onError={() => {
                                               setPreviewLoading(false);
-                                              setPreviewError("Error loading image");
+                                              setPreviewError("No se pudo cargar la imagen.");
                                           }}
                                       />
                                   )}
@@ -2201,7 +2209,7 @@ const handleConnectInvite = async () => {
                                           onLoad={() => setPreviewLoading(false)}
                                           onError={(e) => {
                                               setPreviewLoading(false);
-                                              setPreviewError("Error loading video");
+                                              setPreviewError("No se pudo cargar el vídeo.");
                                           }}
                                       />
                                   ) : (
@@ -2247,38 +2255,38 @@ const handleConnectInvite = async () => {
           <Modal visible={true} transparent={true} animationType="slide" onRequestClose={() => setShowInfo(false)}>
               <View style={styles.modalBg}>
                   <View style={styles.promptCard}>
-                      <Text style={styles.promptTitle}>File Information</Text>
+                      <Text style={styles.promptTitle}>Información del archivo</Text>
                       {infoLoading ? (
                           <ActivityIndicator size="large" color="#3b82f6" />
                       ) : fileInfo ? (
                           <View style={{ gap: 15, marginBottom: 20 }}>
                               <View>
-                                  <Text style={styles.infoLabel}>Name</Text>
+                                  <Text style={styles.infoLabel}>Nombre</Text>
                                   <Text style={styles.infoValue}>{fileInfo.name}</Text>
                               </View>
                               <View>
-                                  <Text style={styles.infoLabel}>Size</Text>
+                                  <Text style={styles.infoLabel}>Tamaño</Text>
                                   <Text style={styles.infoValue}>{formatBytes(fileInfo.size)}</Text>
                               </View>
                               <View>
-                                  <Text style={styles.infoLabel}>Date</Text>
+                                  <Text style={styles.infoLabel}>Fecha</Text>
                                   <Text style={styles.infoValue}>
                                       {fileInfo.timestamp ? fileInfo.timestamp.replace('T', ' ').replace('Z', '') : 'Unknown'}
                                   </Text>
                               </View>
                               {fileInfo.gps && (
                                   <View>
-                                      <Text style={styles.infoLabel}>GPS Location</Text>
+                                      <Text style={styles.infoLabel}>Ubicación GPS</Text>
                                       <Text style={styles.infoValue}>Lat: {fileInfo.gps.lat.toFixed(6)}, Lon: {fileInfo.gps.lon.toFixed(6)}</Text>
                                   </View>
                               )}
                           </View>
                       ) : (
-                          <Text style={{color: '#ef4444'}}>Could not load information.</Text>
+                          <Text style={{color: '#ef4444'}}>No se pudo cargar la información.</Text>
                       )}
                       
                       <TouchableOpacity style={[styles.button, {width: '100%'}]} onPress={() => setShowInfo(false)}>
-                          <Text style={styles.buttonText}>Close Info</Text>
+                          <Text style={styles.buttonText}>Cerrar</Text>
                       </TouchableOpacity>
                   </View>
               </View>
@@ -2292,14 +2300,14 @@ const handleConnectInvite = async () => {
                    <TouchableOpacity style={styles.drawerOverlay} onPress={() => setDrawerOpen(false)} />
                    <View style={[styles.drawerContent, { paddingTop: Math.max(insets.top, 16) + 20, paddingBottom: Math.max(insets.bottom, 16) + 10 }]}>
                        <View style={styles.drawerHeader}>
-                           <Text style={styles.drawerTitle}>Menu</Text>
+                           <Text style={styles.drawerTitle}>Menú</Text>
                            <TouchableOpacity onPress={() => setDrawerOpen(false)}>
                                <Text style={{color:'#64748b', fontSize: 20}}>✕</Text>
                            </TouchableOpacity>
                        </View>
 
                        <View style={styles.drawerUserInfo}>
-                           <Text style={styles.drawerRoleLabel}>User</Text>
+                           <Text style={styles.drawerRoleLabel}>Usuario</Text>
                            <Text style={styles.drawerRoleValue}>{role === 'admin' ? 'Administrator' : 'Standard'}</Text>
                        </View>
 
@@ -2310,7 +2318,7 @@ const handleConnectInvite = async () => {
                            onPress={() => { setView('gallery'); setDrawerOpen(false); }}
                        >
                            <MaterialCommunityIcons name="image-multiple" size={24} color="#3b82f6" style={styles.drawerItemIcon} />
-                           <Text style={styles.drawerItemText}>Gallery</Text>
+                           <Text style={styles.drawerItemText}>Galería</Text>
                        </TouchableOpacity>
                        
                        <TouchableOpacity 
@@ -2318,7 +2326,7 @@ const handleConnectInvite = async () => {
                            onPress={() => { setView('map'); setDrawerOpen(false); }}
                        >
                            <MaterialCommunityIcons name="map" size={24} color="#10b981" style={styles.drawerItemIcon} />
-                           <Text style={styles.drawerItemText}>Map Explorer</Text>
+                           <Text style={styles.drawerItemText}>Mapa</Text>
                        </TouchableOpacity>
 
                        <TouchableOpacity 
@@ -2326,7 +2334,7 @@ const handleConnectInvite = async () => {
                            onPress={() => { setView('stats'); setDrawerOpen(false); }}
                        >
                            <MaterialCommunityIcons name="monitor-dashboard" size={24} color="#3b82f6" style={styles.drawerItemIcon} />
-                           <Text style={styles.drawerItemText}>Control Panel</Text>
+                           <Text style={styles.drawerItemText}>Panel de control</Text>
                        </TouchableOpacity>
 
                        {role === 'admin' && (
@@ -2335,7 +2343,7 @@ const handleConnectInvite = async () => {
                                onPress={openInviteConfig}
                            >
                                <MaterialCommunityIcons name="account-plus-outline" size={24} color="#10b981" style={styles.drawerItemIcon} />
-                               <Text style={styles.drawerItemText}>Invitar User</Text>
+                               <Text style={styles.drawerItemText}>Invitar usuario</Text>
                            </TouchableOpacity>
                        )}
 
@@ -2746,17 +2754,17 @@ const handleConnectInvite = async () => {
          </Modal>
        )}
 
-       {/* New Folder Modal */}
+       {/* Modal de nueva carpeta */}
        {newFolderModal && (
             <Modal visible={true} transparent={true} animationType="fade">
                <View style={styles.modalBg}>
                     <View style={styles.promptCard}>
-                        <Text style={styles.promptTitle}>New Folder</Text>
+                        <Text style={styles.promptTitle}>Nueva carpeta</Text>
                         <Text style={styles.promptSub}>Enter the name of the new folder to organize your files.</Text>
                         
                         <TextInput 
                             style={[styles.input, {marginVertical: 20, width: '100%'}]} 
-                            placeholder="Folder name" 
+                            placeholder="Nombre de la carpeta" 
                             placeholderTextColor="#64748b" 
                             value={newFolderName} 
                             onChangeText={setNewFolderName} 
@@ -2766,14 +2774,14 @@ const handleConnectInvite = async () => {
 
                         <View style={{flexDirection:'row', gap: 10}}>
                             <TouchableOpacity style={[styles.button, {flex:1, backgroundColor:'#334155'}, creatingFolder && {opacity: 0.4}]} onPress={() => {setNewFolderModal(false); setNewFolderName('');}} disabled={creatingFolder}>
-                                <Text style={styles.buttonText}>Cancel</Text>
+                                <Text style={styles.buttonText}>Cancelar</Text>
                             </TouchableOpacity>
                             <TouchableOpacity 
                                 style={[styles.button, {flex:1}, (!newFolderName.trim() || creatingFolder) && styles.buttonDisabled]} 
                                 onPress={handleCreateFolder}
                                 disabled={!newFolderName.trim() || creatingFolder}
                             >
-                                {creatingFolder ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.buttonText}>Create</Text>}
+                                {creatingFolder ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.buttonText}>Crear</Text>}
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -2918,7 +2926,7 @@ const handleConnectInvite = async () => {
                                 onPress={() => { setShowShareModal(false); resetShareIntent(); }}
                                 disabled={shareUploadState.active}
                             >
-                                <Text style={styles.buttonText}>Cancel</Text>
+                                <Text style={styles.buttonText}>Cancelar</Text>
                             </TouchableOpacity>
                             <TouchableOpacity 
                                 style={[styles.button, { flex: 1 }]} 
@@ -2940,7 +2948,7 @@ const handleConnectInvite = async () => {
               <TouchableOpacity onPress={() => setGalleryVisible(false)} style={{ padding: 10 }}>
                 <MaterialCommunityIcons name="close" size={24} color="#fff" />
               </TouchableOpacity>
-              <Text style={{ color: '#fff', fontSize: 18, fontWeight: 'bold' }}>Select Media</Text>
+              <Text style={{ color: '#fff', fontSize: 18, fontWeight: 'bold' }}>Seleccionar archivos</Text>
               <TouchableOpacity 
                 onPress={handleConfirmGallerySelection} 
                 style={{ padding: 10, opacity: selectedGalleryIds.size > 0 ? 1 : 0.5 }}
