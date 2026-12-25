@@ -20,6 +20,7 @@ from core.state import ChatStateStore
 from core.storage import sanitize_context
 from core.dedup import HashIndex
 from core.agent import LLMAgent
+from core.update_pi import ActualizadorPi
 
 class TelegramAdapter:
     def __init__(
@@ -52,6 +53,14 @@ class TelegramAdapter:
         self.update_manager = update_manager
         self.env_path = env_path or Path(".env")
         self.bot = Bot(token)
+        try:
+            api_port = int(os.getenv("API_PORT", "8001"))
+        except (TypeError, ValueError):
+            api_port = 8001
+        self._actualizador = ActualizadorPi(
+            project_dir=Path(__file__).resolve().parent.parent,
+            api_port=api_port,
+        )
         self.reduced_mode = reduced_mode
         self.reduced_mode_error = reduced_mode_error
         
@@ -94,6 +103,8 @@ class TelegramAdapter:
             return await self._cmd_status(msg, chat_id, is_admin)
         elif command == "/help":
             return await self._cmd_help(msg, is_admin)
+        elif command == "/update":
+            return await self._cmd_update(update, msg)
         elif command == "/update_check":
             return await self._cmd_update_check(msg, is_admin, args)
         elif command == "/rollback":
@@ -170,6 +181,7 @@ class TelegramAdapter:
             "\\/get\\_access     → Reinicia la API y muestra QR de vinculación\n"
             "\\/status         → Ver métricas (CPU, RAM, Disco) y servicios\n"
             "\\/update\\_check   → Comprobar y aplicar actualización de GitHub\n"
+            "\\/update         → Actualizar la Pi desde main y reiniciar servicios\n"
             "\\/rollback       → Restaurar versión anterior desde copia de seguridad\n"
             "\\/help           → Muestra este menú\n\n"
             "💬 *Asistente IA*: Cualquier otro mensaje de texto será procesado "
@@ -254,6 +266,37 @@ class TelegramAdapter:
 
         except Exception as e:
             await status_msg.edit_text(f"❌ *Error crítico al ejecutar rollback:* {e}", parse_mode="Markdown")
+        return True
+
+    async def _cmd_update(self, update: Update, msg) -> bool:
+        chat = update.effective_chat if update else None
+        if not self.allowed_chat_ids or not chat or chat.id not in self.allowed_chat_ids:
+            await msg.reply_text("⛔ Solo administradores.")
+            return True
+
+        status_msg = await msg.reply_text(
+            "🔄 Actualizando la Pi desde main (pull, reinicio de API y verificación de salud)…"
+        )
+        resultado = await self._actualizador.ejecutar()
+
+        if status_msg is not None and hasattr(status_msg, "edit_text"):
+            try:
+                await status_msg.edit_text(resultado.mensaje)
+            except Exception:
+                await msg.reply_text(resultado.mensaje)
+        else:
+            await msg.reply_text(resultado.mensaje)
+
+        if resultado.reiniciar_bot:
+            async def restart_bot():
+                await asyncio.sleep(2)
+                subprocess.run(
+                    ["sudo", "-n", "systemctl", "restart", "vault_bot.service"],
+                    check=False,
+                    timeout=30,
+                )
+            asyncio.create_task(restart_bot())
+
         return True
 
     async def _cmd_get_access(self, msg, is_admin: bool) -> bool:
