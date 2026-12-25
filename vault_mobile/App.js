@@ -920,6 +920,10 @@ const handleConnectInvite = async () => {
     }
   };
 
+  const getVisibleSelectableItems = () => getProcessedItems().flatMap(r => r.type === 'row' ? r.items : []).filter(i => !i.isFolder);
+  const selectAllVisible = () => { if (deleting || downloading) return; const visible = getVisibleSelectableItems(); if (visible.length === 0) return; setSelectedItems(prev => { const next = new Set(prev); visible.forEach(i => next.add(i.id)); return next; }); };
+  const selectNone = () => { if (deleting || downloading) return; const visibleIds = new Set(getVisibleSelectableItems().map(i => i.id)); setSelectedItems(prev => { const next = new Set(prev); visibleIds.forEach(id => next.delete(id)); return next; }); };
+
   const handleDeleteFolder = async () => {
       if (currentFolder === 'root' || deletingFolder) return;
       
@@ -1738,22 +1742,34 @@ const handleConnectInvite = async () => {
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />       
       {/* Header */}
       {selectionMode ? (
-        <View style={[styles.header, { backgroundColor: '#1e293b', paddingTop: Math.max(insets.top, 16) + 10 }]}>
-            <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                <TouchableOpacity disabled={deleting || downloading} onPress={() => { setSelectionMode(false); setSelectedItems(new Set()); }} style={{marginRight:15, opacity: (deleting || downloading) ? 0.4 : 1}}>
-                    <MaterialCommunityIcons name="close" size={28} color="#94a3b8" />
-                </TouchableOpacity>
-                {deleting ? (<View style={{flexDirection:'row', alignItems:'center'}}><ActivityIndicator size="small" color="#ef4444" style={{marginRight:8}} /><Text style={styles.headerTitle}>Eliminando… {deleteProgress.done}/{deleteProgress.total}</Text></View>) : downloading ? (<View style={{flexDirection:'row', alignItems:'center'}}><ActivityIndicator size="small" color="#3b82f6" style={{marginRight:8}} /><Text style={styles.headerTitle}>Descargando… {downloadProgress.done}/{downloadProgress.total}</Text></View>) : (<Text style={styles.headerTitle}>{selectedItems.size} seleccionados</Text>)}
-            </View>
-            <View style={{flexDirection: 'row', alignItems:'center'}}>
-                <TouchableOpacity disabled={deleting || downloading} onPress={handleBulkDownload} style={{marginRight: 20, opacity: (deleting || downloading) ? 0.4 : 1}}>
-                    <MaterialCommunityIcons name="download" size={28} color="#3b82f6" />
-                </TouchableOpacity>
-                <TouchableOpacity disabled={deleting || downloading} onPress={handleBulkDelete} style={{opacity: (deleting || downloading) ? 0.4 : 1}}>
-                    <MaterialCommunityIcons name="trash-can-outline" size={28} color="#ef4444" />
-                </TouchableOpacity>
-            </View>
-        </View>
+        <>
+          <View style={[styles.header, { backgroundColor: '#1e293b', paddingTop: Math.max(insets.top, 16) + 10 }]}>
+              <View style={{flex: 1, flexDirection: 'row', alignItems: 'center'}}>
+                  <TouchableOpacity disabled={deleting || downloading} onPress={() => { setSelectionMode(false); setSelectedItems(new Set()); }} style={{marginRight:15, opacity: (deleting || downloading) ? 0.4 : 1}}>
+                      <MaterialCommunityIcons name="close" size={28} color="#94a3b8" />
+                  </TouchableOpacity>
+                  {deleting ? (<View style={{flexDirection:'row', alignItems:'center'}}><ActivityIndicator size="small" color="#ef4444" style={{marginRight:8}} /><Text style={styles.headerTitle}>Eliminando… {deleteProgress.done}/{deleteProgress.total}</Text></View>) : downloading ? (<View style={{flexDirection:'row', alignItems:'center'}}><ActivityIndicator size="small" color="#3b82f6" style={{marginRight:8}} /><Text style={styles.headerTitle}>Descargando… {downloadProgress.done}/{downloadProgress.total}</Text></View>) : (<Text style={styles.headerTitle}>{selectedItems.size} seleccionados</Text>)}
+              </View>
+              <View style={{flexDirection: 'row', alignItems:'center'}}>
+                  <TouchableOpacity disabled={deleting || downloading} onPress={handleBulkDownload} style={{alignItems: 'center', marginRight: 20, opacity: (deleting || downloading) ? 0.4 : 1}} accessibilityLabel="Descargar seleccionados">
+                      <MaterialCommunityIcons name="download" size={24} color="#3b82f6" />
+                      <Text style={{color: '#3b82f6', fontSize: 11, marginTop: 2}}>Descargar</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity disabled={deleting || downloading} onPress={handleBulkDelete} style={{alignItems: 'center', opacity: (deleting || downloading) ? 0.4 : 1}} accessibilityLabel="Eliminar seleccionados">
+                      <MaterialCommunityIcons name="trash-can-outline" size={24} color="#ef4444" />
+                      <Text style={{color: '#ef4444', fontSize: 11, marginTop: 2}}>Eliminar</Text>
+                  </TouchableOpacity>
+              </View>
+          </View>
+          <View style={{flexDirection: 'row', backgroundColor: '#1e293b', paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#334155', alignItems: 'center'}}>
+              <TouchableOpacity disabled={deleting || downloading} onPress={selectAllVisible} style={{marginRight: 20, opacity: (deleting || downloading) ? 0.4 : 1}} accessibilityRole="button" accessibilityLabel="Seleccionar todo lo visible">
+                  <Text style={{color: '#94a3b8', fontWeight: 'bold', fontSize: 13}}>Todo</Text>
+              </TouchableOpacity>
+              <TouchableOpacity disabled={deleting || downloading} onPress={selectNone} style={{opacity: (deleting || downloading) ? 0.4 : 1}} accessibilityRole="button" accessibilityLabel="Deseleccionar todo lo visible">
+                  <Text style={{color: '#94a3b8', fontWeight: 'bold', fontSize: 13}}>Ninguno</Text>
+              </TouchableOpacity>
+          </View>
+        </>
       ) : (
         <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) + 10 }]}>
             <View style={{flexDirection: 'row', alignItems: 'center'}}>
