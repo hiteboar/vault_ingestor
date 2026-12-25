@@ -236,6 +236,27 @@ def _require_admin(token: Optional[str]) -> dict:
     return device
 
 
+def _owner_de(device: dict) -> Optional[str]:
+    """Propietario efectivo del dispositivo (tarea 83)."""
+    return device.get("user_id") or ("admin" if device.get("role") == "admin" else None)
+
+
+def _puede_gestionar(device: dict, item: dict) -> bool:
+    """Comprueba si el dispositivo puede gestionar el item (tarea 83)."""
+    if device.get("role") == "admin":
+        return True
+    user_id = device.get("user_id")
+    allowed_folders = device.get("allowed_folders", [])
+    return (
+        bool(user_id)
+        and item.get("owner") == user_id
+        and (
+            _carpeta_item(item, item.get("saved_path", "")) in allowed_folders
+            or "*" in allowed_folders
+        )
+    )
+
+
 def log_audit(action: str, path: Path, device_info: dict):
     """Records an action to the audit log."""
     try:
@@ -900,11 +921,7 @@ async def update_item_gps(item_id: str, data: LocationUpdate, x_device_token: Op
     if not item_meta:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    role = device.get("role", "standard")
-    allowed_folders = device.get("allowed_folders", [])
-    context = item_meta.get("context", "root")
-
-    if role != "admin" and context not in allowed_folders and "*" not in allowed_folders:
+    if not _puede_gestionar(device, item_meta):
         raise HTTPException(status_code=403, detail="No permission to edit this item")
 
     # Update in memory cache
@@ -936,6 +953,7 @@ async def update_item_gps(item_id: str, data: LocationUpdate, x_device_token: Op
             update_physical_gps(file_path, data.lat, data.lon)
 
     return {"status": "success", "gps": item_meta["gps"]}
+
 
 @app.get("/api/system/status")
 async def get_system_status(x_device_token: Optional[str] = Header(None)):
@@ -1176,29 +1194,38 @@ class InviteRequest(BaseModel):
     folders: List[str]
     name: Optional[str] = None
     expires_minutes: Optional[int] = 60
+    user_id: Optional[str] = None
 
 
 @app.post("/api/auth/invite")
 async def create_invite(data: InviteRequest, x_device_token: Optional[str] = Header(None)):
     """Creates a P2P invite for a standard user to a specific folder (Admin only)."""
     _require_admin(x_device_token)
-    invite = auth.create_invite(
-        name=data.name,
-        allowed_folders=data.folders,
-        role="standard",
-        expires_minutes=data.expires_minutes or 60,
-    )
+    try:
+        invite = auth.create_invite(
+            name=data.name,
+            allowed_folders=data.folders,
+            role="standard",
+            expires_minutes=data.expires_minutes or 60,
+            user_id=data.user_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if invite.get("private_folder"):
+        (STORAGE_DIR / "uploaded_files" / invite["private_folder"]).mkdir(parents=True, exist_ok=True)
     url = _public_base_url()
     token = invite["invite_token"]
     return {
         "pin": invite["pin"],
         "url": url,
         "expires_in": invite["expires_in"],
-        "folders": data.folders,
+        "folders": invite.get("allowed_folders", data.folders),
         "name": invite.get("name"),
         "invite_token": token,
         "invite_url": f"{url}/connect#invite={token}",
         "deep_link": f"vault-mobile://connect?url={quote(url, safe='')}&invite={token}",
+        "user_id": invite.get("user_id"),
+        "private_folder": invite.get("private_folder"),
     }
 
 
@@ -1222,6 +1249,8 @@ async def exchange_invite(request: Request, data: ExchangeRequest):
         "role": device.get("role", "standard"),
         "allowed_folders": device.get("allowed_folders", []),
         "name": device.get("name"),
+        "user_id": device.get("user_id"),
+        "private_folder": device.get("private_folder"),
     }
 
 
@@ -1253,6 +1282,8 @@ async def get_me(x_device_token: Optional[str] = Header(None)):
         "allowed_folders": device.get("allowed_folders", []),
         "name": device.get("name"),
         "id": device.get("id"),
+        "user_id": device.get("user_id"),
+        "private_folder": device.get("private_folder"),
     }
 
 
@@ -1275,6 +1306,29 @@ async def revoke_other_devices(x_device_token: Optional[str] = Header(None)):
     device = _require_admin(x_device_token)
     revoked = auth.revoke_other_devices(x_device_token)
     return {"revoked": revoked, "kept_id": device.get("id")}
+
+
+class DeviceFoldersRequest(BaseModel):
+    folders: List[str]
+
+
+@app.patch("/api/auth/devices/{device_id}/folders")
+async def update_device_folders(
+    device_id: str,
+    data: DeviceFoldersRequest,
+    x_device_token: Optional[str] = Header(None),
+):
+    _require_admin(x_device_token)
+    res = auth.update_device_folders(device_id, data.folders)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    return {"device": res}
+
+
+@app.delete("/api/auth/users/{user_id}/devices")
+async def revoke_user_devices(user_id: str, x_device_token: Optional[str] = Header(None)):
+    _require_admin(x_device_token)
+    return {"revoked": auth.revoke_user_devices(user_id)}
 
 
 @app.get("/api/auth/qr")
@@ -1331,9 +1385,9 @@ def _resolve_media_path(path: str) -> Optional[Path]:
 
 @app.get("/api/media/thumbnail/{item_id}")
 async def get_thumbnail(
-    item_id: str, 
+    item_id: str,
     background_tasks: BackgroundTasks,
-    x_device_token: Optional[str] = Header(None), 
+    x_device_token: Optional[str] = Header(None),
     token: Optional[str] = Query(None)
 ):
     """Returns a cached or generated thumbnail for an image (optimized WebP)."""
@@ -1343,32 +1397,34 @@ async def get_thumbnail(
     device = _require_device(x_device_token or token)
     if device.get("role") != "admin":
         item = metadata_cache.get_item(item_id)
-        if item is not None:
-            allowed = device.get("allowed_folders", [])
-            if "*" not in allowed and item.get("context", "root") not in allowed:
-                raise HTTPException(status_code=403,
-                                    detail="Acceso denegado")
+        if item is None:
+            raise HTTPException(status_code=404, detail="Item not in cache")
+        allowed = device.get("allowed_folders", [])
+        carpeta = _carpeta_item(item, item.get("saved_path", ""))
+        if "*" not in allowed and carpeta not in allowed:
+            raise HTTPException(status_code=403,
+                                detail="Acceso denegado")
     try:
         # 1. Instant RAM search
         saved_path_str = metadata_cache.get_path(item_id)
         if not saved_path_str:
             print(f"[THUMB_DEBUG] ID not found in RAM cache: {item_id}")
             raise HTTPException(status_code=404, detail="Item not in cache")
-            
+
         orig_path = Path(saved_path_str)
         if not orig_path.exists():
             print(f"[THUMB_DEBUG] Original file no longer exists: {saved_path_str}")
             raise HTTPException(status_code=404, detail="Original file missing")
-        
+
         # 2. Check if it already exists on disk (searching multiple extensions)
         thumb_path_webp = CACHE_DIR / f"{item_id}.webp"
         thumb_path_jpg = CACHE_DIR / f"{item_id}.jpg"
-        
+
         if thumb_path_webp.exists():
             return FileResponse(thumb_path_webp, headers={"Cache-Control": "private, max-age=86400"})
         if thumb_path_jpg.exists():
             return FileResponse(thumb_path_jpg, headers={"Cache-Control": "private, max-age=86400"})
-            
+
         # Generación reutilizable (tarea 32): la misma que usa la
         # pre-generación tras subida y el worker de arranque, en hilo
         # para no bloquear el bucle y con semáforo de CPU.
@@ -1385,7 +1441,8 @@ async def get_thumbnail(
     except Exception as e:
         print(f"Thumbnail error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
-    
+
+
 @app.get("/api/media/file/{path:path}")
 async def get_media_file(path: str, x_device_token: Optional[str] = Header(None), token: Optional[str] = Query(None)):
     """Serves a media file with device token validation (via header
@@ -1422,6 +1479,7 @@ async def upload_file(
         
     role = device.get("role", "standard")
     allowed_folders = device.get("allowed_folders", [])
+    owner = _owner_de(device)
     
     # Check permission for the targeted folder
     if role != "admin" and context not in allowed_folders and "*" not in allowed_folders:
@@ -1467,6 +1525,8 @@ async def upload_file(
             original_date=original_date,
             filename_hint=safe_filename,
             gps_fallback={"lat": gps_lat, "lon": gps_lon} if gps_lat is not None and gps_lon is not None else None, # Tarea 44
+            context=context,
+            owner=owner,
         )
         if result.is_duplicate:
             existing = metadata_cache.find_by_path(result.existing_path)
@@ -1485,6 +1545,7 @@ async def upload_file(
             source="mobile",
             context=context,
             result=result,
+            owner=owner,
         )
         with open(META_LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(item) + "\n")
@@ -1502,6 +1563,7 @@ async def upload_file(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
 class ChunkInitRequest(BaseModel):
     filename: str
     total_size: int
@@ -1517,6 +1579,11 @@ class ChunkCompleteRequest(BaseModel):
 
 class ChunkCancelRequest(BaseModel):
     upload_id: str
+
+def _verificar_sesion_chunk(device, session_data):
+    sid = session_data.get("device_id")
+    if sid and device.get("role") != "admin" and device.get("id") != sid:
+        raise HTTPException(status_code=403, detail="La sesión de subida pertenece a otro dispositivo")
 
 @app.post("/api/upload/chunk/init")
 async def init_chunk_upload(
@@ -1556,7 +1623,9 @@ async def init_chunk_upload(
         "created_at": now,
         "last_activity": now,
         "user": device.get("name", "unknown_device"),
-        "role": role
+        "role": role,
+        "device_id": device.get("id"),
+        "owner": _owner_de(device)
     }
     with open(session_dir / "session.json", "w", encoding="utf-8") as f:
         json.dump(session_data, f)
@@ -1588,6 +1657,8 @@ async def upload_chunk(
     try:
         with open(session_file, "r", encoding="utf-8") as f:
             session_data = json.load(f)
+
+        _verificar_sesion_chunk(device, session_data)
             
         total_chunks = session_data.get("total_chunks", 0)
         if chunk_index < 0 or chunk_index >= total_chunks:
@@ -1628,6 +1699,7 @@ async def chunk_upload_status(
         raise HTTPException(status_code=404, detail="Upload session not found or expired")
     with open(session_file, "r", encoding="utf-8") as f:
         session_data = json.load(f)
+    _verificar_sesion_chunk(device, session_data)
     total_size = session_data.get("total_size", 0)
     chunk_size = session_data.get("chunk_size", 0)
     total_chunks = session_data.get("total_chunks", 0)
@@ -1672,8 +1744,14 @@ async def complete_chunk_upload(
         with open(session_file, "r", encoding="utf-8") as f:
             session_data = json.load(f)
             
+        _verificar_sesion_chunk(device, session_data)
+        
         total_chunks = session_data["total_chunks"]
         context = session_data.get("context", "root")
+        allowed_folders = device.get("allowed_folders", [])
+        if device.get("role", "standard") != "admin" and context not in allowed_folders and "*" not in allowed_folders:
+            raise HTTPException(status_code=403, detail="No permission to upload to this folder")
+        owner = session_data.get("owner") or _owner_de(device)
         filename = session_data.get("filename", "upload.bin")
         original_date = session_data.get("original_date")
         gps_lat = session_data.get("gps_lat") # Tarea 44
@@ -1713,6 +1791,8 @@ async def complete_chunk_upload(
             original_date=original_date,
             filename_hint=safe_filename,
             gps_fallback={"lat": gps_lat, "lon": gps_lon} if gps_lat is not None and gps_lon is not None else None, # Tarea 44
+            context=context,
+            owner=owner,
         )
         if result.is_duplicate:
             existing = metadata_cache.find_by_path(result.existing_path)
@@ -1732,6 +1812,7 @@ async def complete_chunk_upload(
             source="mobile_chunked",
             context=context,
             result=result,
+            owner=owner,
         )
         with open(META_LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(item) + "\n")
@@ -1760,20 +1841,27 @@ async def cancel_chunk_upload(
     if not device:
         raise HTTPException(status_code=401, detail="Invalid token")
         
+    # upload_id es token_hex del servidor; nada de rutas arbitrarias.
+    if not req.upload_id or any(c not in "0123456789abcdef" for c in req.upload_id):
+        raise HTTPException(status_code=400, detail="Invalid upload_id")
+        
     session_dir = CHUNKS_DIR / req.upload_id
     if session_dir.exists():
+        session_file = session_dir / "session.json"
+        if session_file.exists():
+            with open(session_file, "r", encoding="utf-8") as f:
+                session_data = json.load(f)
+            _verificar_sesion_chunk(device, session_data)
         shutil.rmtree(session_dir, ignore_errors=True)
         print(f"[CHUNKS] Upload session {req.upload_id} cancelled and cleaned up.")
     return {"status": "cancelled", "upload_id": req.upload_id}
 
 @app.delete("/api/items/{item_id}")
 async def delete_item(item_id: str, x_device_token: Optional[str] = Header(None)):
-    """Deletes a file and its metadata (Admin only)."""
+    """Deletes a file and its metadata (Admin o dueño)."""
     device = auth.get_device_info(x_device_token)
     if not device:
         raise HTTPException(status_code=401, detail="No autorizado")
-    if device.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admins can delete items")
 
     if not META_LOG.exists():
         raise HTTPException(status_code=404, detail="Metadata log not found")
@@ -1794,6 +1882,9 @@ async def delete_item(item_id: str, x_device_token: Optional[str] = Header(None)
         
         if not target_item:
             raise HTTPException(status_code=404, detail="Item not found")
+
+        if not _puede_gestionar(device, target_item):
+            raise HTTPException(status_code=403, detail="No permission to delete this item")
 
         # 1. Delete physical file
         p = Path(target_item["saved_path"])
@@ -1825,6 +1916,7 @@ async def delete_item(item_id: str, x_device_token: Optional[str] = Header(None)
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.delete("/api/folders/{folder_name}")
 async def delete_folder(folder_name: str, x_device_token: Optional[str] = Header(None)):
@@ -2079,29 +2171,30 @@ def batch_download(
 class BatchDeleteRequest(BaseModel):
     ids: List[str]
 
+
 @app.post("/api/items/batch-delete")
 async def batch_delete(
     req: BatchDeleteRequest,
     x_device_token: Optional[str] = Header(None)
 ):
-    """Deletes multiple assets and their metadata logs in bulk (Admin only)."""
+    """Deletes multiple assets and their metadata logs in bulk (admin or item owner, all-or-nothing)."""
     device = auth.get_device_info(x_device_token)
     if not device:
         raise HTTPException(status_code=401, detail="No autorizado")
-    if device.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admins can delete items")
-        
+
     if not req.ids:
         return {"status": "success", "message": "No items to delete"}
-        
+
     if not META_LOG.exists():
         raise HTTPException(status_code=404, detail="Metadata log not found")
-        
+
     to_delete_set = set(req.ids)
-    deleted_count = 0
+    items_to_delete = []
     remaining_items = []
-    
+    deleted_count = 0
+
     try:
+        # Primera pasada: leer META_LOG y validar permisos (todo o nada)
         with open(META_LOG, "r", encoding="utf-8") as f:
             for line in f:
                 if line.strip():
@@ -2110,35 +2203,49 @@ async def batch_delete(
                     if not item_id:
                         item_id = hashlib.md5(item.get("saved_path", "unknown").encode()).hexdigest()
                     if item_id in to_delete_set:
-                        saved_path_str = item.get("saved_path")
-                        if saved_path_str:
-                            p = Path(saved_path_str)
-                            if p.exists():
-                                p.unlink()
-                                
-                        for ext in [".webp", ".jpg", ".jpeg"]:
-                            tp = CACHE_DIR / f"{item_id}{ext}"
-                            if tp.exists():
-                                tp.unlink()
-                                
-                        metadata_cache.remove(item_id)
-                        
-                        if item.get("context"):
-                            update_folder_meta(item.get("context"))
-                            
-                        log_audit("DELETE_ITEM", Path(saved_path_str or ""), device)
-                        deleted_count += 1
+                        items_to_delete.append((item_id, item))
                     else:
                         remaining_items.append(line)
-                        
+
+        if device.get("role") != "admin":
+            for _, item in items_to_delete:
+                if not _puede_gestionar(device, item):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="No permission to delete some items",
+                    )
+
+        # Segunda pasada: borrar solo los items validados
+        for item_id, item in items_to_delete:
+            saved_path_str = item.get("saved_path")
+            if saved_path_str:
+                p = Path(saved_path_str)
+                if p.exists():
+                    p.unlink()
+                hash_index.discard_path(p)
+
+            for ext in [".webp", ".jpg", ".jpeg"]:
+                tp = CACHE_DIR / f"{item_id}{ext}"
+                if tp.exists():
+                    tp.unlink()
+
+            metadata_cache.remove(item_id)
+
+            if item.get("context"):
+                update_folder_meta(item.get("context"))
+
+            log_audit("DELETE_ITEM", Path(saved_path_str or ""), device)
+            deleted_count += 1
+
         with open(META_LOG, "w", encoding="utf-8") as f:
             f.writelines(remaining_items)
-            
+
         return {"status": "success", "message": f"Successfully deleted {deleted_count} items"}
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 # No static mount under /api/media (tarea 31): it served the whole
 # project directory (including .env) without authentication. Media is

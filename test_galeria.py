@@ -13,7 +13,7 @@ class FakeAuth:
         if token == "admin-token":
             return {"name": "admin", "role": "admin", "allowed_folders": ["*"]}
         elif token == "invitado-token":
-            return {"name": "invitado", "role": "standard", "allowed_folders": ["root", "vacaciones"]}
+            return {"name": "invitado", "role": "standard", "allowed_folders": ["root", "vacaciones"], "user_id": "usr_invitado", "private_folder": "privado_invitado"}
         return None
 
 ADMIN = {"x-device-token": "admin-token"}
@@ -67,6 +67,7 @@ def _sembrar(api, storage, items):
             "saved_path": str(file_path.resolve()),
             "timestamp": item["timestamp"],
             "context": item["context"],
+            "owner": item.get("owner"),
             "gps": None,
             "gps_scanned": True
         }
@@ -91,8 +92,8 @@ def dataset_base(client):
     c, api, storage = client
     items = [
         {"id": "raiz_id", "rel": "2026/01/raiz.jpg", "context": "root", "timestamp": "2026-01-15T10:00:00"},
-        {"id": "playa_id", "rel": "vacaciones/playa.jpg", "context": "vacaciones", "timestamp": "2026-02-15T10:00:00"},
-        {"id": "secreto_id", "rel": "privado/secreto.jpg", "context": "privado", "timestamp": "2026-03-15T10:00:00"}
+        {"id": "playa_id", "rel": "vacaciones/playa.jpg", "context": "vacaciones", "timestamp": "2026-02-15T10:00:00", "owner": "usr_invitado"},
+        {"id": "secreto_id", "rel": "privado/secreto.jpg", "context": "privado", "timestamp": "2026-03-15T10:00:00", "owner": "usr_otro"}
     ]
     paths = _sembrar(api, storage, items)
     return client, paths
@@ -203,10 +204,13 @@ def test_delete_item(dataset_base):
     (cache_dir / "playa_id.webp").write_bytes(b"thumb")
     (cache_dir / "playa_id.jpg").write_bytes(b"thumb")
     
-    # Invitado 403 y archivo sigue
-    resp = c.delete("/api/items/playa_id", headers=INVITADO)
+    # Invitado 403 en ajeno e histórico sin owner; lo propio sí puede (tarea 83)
+    resp = c.delete("/api/items/secreto_id", headers=INVITADO)
     assert resp.status_code == 403
-    assert paths["playa_id"].exists()
+    assert paths["secreto_id"].exists()
+    resp = c.delete("/api/items/raiz_id", headers=INVITADO)
+    assert resp.status_code == 403
+    assert paths["raiz_id"].exists()
     
     # Admin 200 y desaparece archivo, miniaturas y registros
     resp = c.delete("/api/items/playa_id", headers=ADMIN)

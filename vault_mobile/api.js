@@ -51,6 +51,9 @@ export const createInvite = async (folders, options = {}) => {
     if (options.name) {
         body.name = options.name;
     }
+    if (options.userId) {
+        body.user_id = options.userId;
+    }
     if (options.expiresMinutes) {
         body.expires_minutes = options.expiresMinutes;
     }
@@ -99,6 +102,20 @@ export const revokeOtherDevices = async () => {
   if (!client) throw new Error('Not connected');
   const response = await client.post('/api/auth/devices/revoke-others');
   return response.data;
+};
+
+export const updateDeviceFolders = async (deviceId, folders) => {
+    const client = await getClient();
+    if (!client) throw new Error('Not connected');
+    const resp = await client.patch(`/api/auth/devices/${encodeURIComponent(deviceId)}/folders`, { folders });
+    return resp.data;
+};
+
+export const revokeUserDevices = async (userId) => {
+    const client = await getClient();
+    if (!client) throw new Error('Not connected');
+    const resp = await client.delete(`/api/auth/users/${encodeURIComponent(userId)}/devices`);
+    return resp.data;
 };
 
 export const fetchStatus = async () => {

@@ -55,6 +55,8 @@ def register_saved_file(
     original_date: Optional[str] = None,
     filename_hint: Optional[str] = None,
     gps_fallback: Optional[dict] = None,
+    context: Optional[str] = None,
+    owner: Optional[str] = None,
 ) -> IngestResult:
     """Deduplica y extrae fecha/GPS de un archivo ya guardado en disco.
 
@@ -66,7 +68,13 @@ def register_saved_file(
     """
     file_hash = sha256_file(file_path)
     if hash_index is not None:
-        existing = hash_index.exists(file_hash)
+        # Familiar: dedup por carpeta/dueño; admin/bot: global (tarea 30)
+        dedup_key = (
+            f"{context or ''}|{owner}|{file_hash}"
+            if owner and owner != "admin"
+            else file_hash
+        )
+        existing = hash_index.exists(dedup_key)
         if existing and Path(existing).exists():
             if Path(existing).resolve() != file_path.resolve():
                 file_path.unlink(missing_ok=True)
@@ -78,7 +86,7 @@ def register_saved_file(
                 is_duplicate=True, sha256=file_hash,
                 existing_path=existing,
             )
-        hash_index.add(file_hash, file_path)
+        hash_index.add(dedup_key, file_path)
 
     timestamp = extract_metadata_timestamp(
         file_path, content_type, filename_hint=filename_hint)
@@ -108,6 +116,7 @@ def build_metadata_record(
     context: str,
     result: IngestResult,
     extra: Optional[dict] = None,
+    owner: Optional[str] = None,
 ) -> dict:
     """Registro unico de metadata.jsonl para bot y API."""
     record = {
@@ -118,6 +127,7 @@ def build_metadata_record(
         "timestamp": result.timestamp,
         "source": source,
         "context": context,
+        "owner": owner,
         "gps": result.gps,
         "gps_scanned": True,
         "sha256": result.sha256,
