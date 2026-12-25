@@ -1,17 +1,24 @@
 """Actualización remota segura de vault_ingestor en la Raspberry Pi.
 
-Ejecuta de forma serializada las comprobaciones previas de git, actualiza la
-rama ``main`` mediante ``git pull --ff-only``, reinicia ``vault_api.service``,
-verifica la salud y protección de la API y realiza rollback automático si algo
-falla. El reinicio de ``vault_bot.service`` no lo ejecuta este módulo, sino el
-llamador tras enviar la respuesta al usuario cuando ``reiniciar_bot=True``, ya
-que el propio bot se reinicia a sí mismo.
+Ejecuta de forma serializada las comprobaciones previas de git, prepara el
+árbol de trabajo antes de actualizar la rama ``main`` mediante
+``git pull --ff-only``, reinicia ``vault_api.service``, verifica la salud y
+protección de la API y realiza rollback automático si algo falla.
+
+Los cambios locales de contenido se apartan en un stash con marca de tiempo
+UTC y nunca se reaplican automáticamente (tampoco en rollback): esto garantiza
+actualizar sin pisar ni perder cambios de contenido y sin afectar a la
+funcionalidad de la aplicación. El reinicio de ``vault_bot.service`` no lo
+ejecuta este módulo, sino el llamador tras enviar la respuesta al usuario
+cuando ``reiniciar_bot=True``, ya que el propio bot se reinicia a sí mismo.
 """
 
 from __future__ import annotations
 
+import ast
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Optional, Union
 import urllib.error
@@ -24,6 +31,7 @@ Sleep = Callable[[float], Awaitable[None]]
 _TIMEOUT_RUNNER_S = 180
 _TIMEOUT_HTTP_S = 5
 _LIMITE_SALIDA = 500
+_MAX_RUTAS_MENSAJE = 5
 
 
 @dataclass
@@ -35,6 +43,51 @@ class ResultadoActualizacion:
     reiniciar_bot: bool = False
 
 
+@dataclass
+class _ResumenPrePull:
+    no_seguidos_ignorados: int = 0
+    solo_modo_descartados: int = 0
+    rutas_apartadas: list[str] = field(default_factory=list)
+    stash_marca: Optional[str] = None
+    stash_ref: Optional[str] = None
+
+    def formatear_nota(self) -> str:
+        partes: list[str] = []
+        if self.no_seguidos_ignorados > 0:
+            n = self.no_seguidos_ignorados
+            etiqueta = (
+                "1 archivo no seguido ignorado"
+                if n == 1
+                else f"{n} archivos no seguidos ignorados"
+            )
+            partes.append(etiqueta)
+        if self.solo_modo_descartados > 0:
+            n = self.solo_modo_descartados
+            etiqueta = (
+                "1 cambio solo de modo descartado"
+                if n == 1
+                else f"{n} cambios solo de modo descartados"
+            )
+            partes.append(etiqueta)
+        if self.rutas_apartadas and self.stash_marca:
+            lista = _formatear_lista_rutas(self.rutas_apartadas)
+            if self.stash_ref:
+                referencia = f"{self.stash_ref} ({self.stash_marca})"
+                cmd_apply = f"git stash apply {self.stash_ref}"
+            else:
+                referencia = self.stash_marca
+                cmd_apply = "git stash apply <ref>"
+            partes.append(
+                f"cambios de contenido apartados en stash {referencia} "
+                f"({lista}); no se reaplicó automáticamente para no afectar "
+                f"a la app (recupéralo manualmente con «git stash list» y "
+                f"«{cmd_apply}»)"
+            )
+        if not partes:
+            return ""
+        return "\nNota: " + "; ".join(partes) + "."
+
+
 def _truncar(texto: str, limite: int = _LIMITE_SALIDA) -> str:
     limpio = texto.strip()
     if len(limpio) <= limite:
@@ -44,6 +97,86 @@ def _truncar(texto: str, limite: int = _LIMITE_SALIDA) -> str:
 
 def _head_corto(head: Optional[str]) -> str:
     return head[:7] if head else "desconocido"
+
+
+def _formatear_lista_rutas(
+    rutas: list[str],
+    maximo: int = _MAX_RUTAS_MENSAJE,
+) -> str:
+    if len(rutas) <= maximo:
+        return ", ".join(rutas)
+    restantes = len(rutas) - maximo
+    return f"{', '.join(rutas[:maximo])} y {restantes} más"
+
+
+def _desentrecomillar_ruta(ruta: str) -> str:
+    limpia = ruta.strip()
+    if len(limpia) >= 2 and limpia.startswith('"') and limpia.endswith('"'):
+        try:
+            valor = ast.literal_eval(limpia)
+            if isinstance(valor, str):
+                return valor
+        except (SyntaxError, ValueError):
+            pass
+    return limpia
+
+
+def _dividir_renombrado(texto: str) -> tuple[str, Optional[str]]:
+    en_comillas = False
+    escape = False
+    for idx, ch in enumerate(texto):
+        if escape:
+            escape = False
+            continue
+        if ch == "\\" and en_comillas:
+            escape = True
+            continue
+        if ch == '"':
+            en_comillas = not en_comillas
+            continue
+        if not en_comillas and texto[idx : idx + 4] == " -> ":
+            vieja = _desentrecomillar_ruta(texto[:idx])
+            nueva = _desentrecomillar_ruta(texto[idx + 4 :])
+            return vieja, nueva
+    return _desentrecomillar_ruta(texto), None
+
+
+def _rutas_colisionan(ruta_a: str, ruta_b: str) -> bool:
+    a = ruta_a.rstrip("/")
+    b = ruta_b.rstrip("/")
+    if not a or not b:
+        return False
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def _parsear_status_porcelain(
+    salida: str,
+) -> tuple[list[str], list[str], list[tuple[str, Optional[str]]]]:
+    """Devuelve (conflictos, no_seguidos, seguidos) desde porcelain=v1."""
+    conflictos: list[str] = []
+    no_seguidos: list[str] = []
+    seguidos: list[tuple[str, Optional[str]]] = []
+
+    for linea in salida.splitlines():
+        if len(linea) < 4:
+            continue
+        xy = linea[:2]
+        resto = linea[3:]
+        if xy == "!!":
+            continue
+        if "U" in xy or xy in ("AA", "DD"):
+            vieja, nueva = _dividir_renombrado(resto)
+            conflictos.append(f"{vieja} -> {nueva}" if nueva else vieja)
+            continue
+        if xy == "??":
+            no_seguidos.append(_desentrecomillar_ruta(resto))
+            continue
+        if "R" in xy or "C" in xy:
+            seguidos.append(_dividir_renombrado(resto))
+        else:
+            seguidos.append((_desentrecomillar_ruta(resto), None))
+
+    return conflictos, no_seguidos, seguidos
 
 
 async def _runner_real(args: list[str], cwd: str) -> tuple[int, str]:
@@ -113,30 +246,9 @@ class ActualizadorPi:
         async with self._lock:
             head_antes: Optional[str] = None
             head_despues: Optional[str] = None
+            resumen = _ResumenPrePull()
             try:
-                # 1. Comprobar árbol limpio
-                rc, salida = await self._runner(
-                    ["git", "status", "--porcelain"],
-                    self.project_dir,
-                )
-                if rc != 0:
-                    return ResultadoActualizacion(
-                        ok=False,
-                        mensaje=(
-                            "❌ Error al comprobar git status: "
-                            f"{_truncar(salida)}"
-                        ),
-                    )
-                if salida.strip():
-                    return ResultadoActualizacion(
-                        ok=False,
-                        mensaje=(
-                            "⚠️ Hay cambios locales sin confirmar en la Pi; "
-                            "actualización cancelada sin tocar nada."
-                        ),
-                    )
-
-                # 2. Comprobar rama main
+                # 1. Comprobar rama main
                 rc, salida = await self._runner(
                     ["git", "rev-parse", "--abbrev-ref", "HEAD"],
                     self.project_dir,
@@ -159,7 +271,7 @@ class ActualizadorPi:
                         ),
                     )
 
-                # 3. Obtener HEAD actual
+                # 2. Obtener HEAD actual
                 rc, salida = await self._runner(
                     ["git", "rev-parse", "HEAD"],
                     self.project_dir,
@@ -174,7 +286,217 @@ class ActualizadorPi:
                         ),
                     )
 
-                # 4. Actualizar con fast-forward
+                # 3. Traer referencias remotas de origin/main
+                rc, salida = await self._runner(
+                    ["git", "fetch", "origin", "main"],
+                    self.project_dir,
+                )
+                if rc != 0:
+                    return ResultadoActualizacion(
+                        ok=False,
+                        mensaje=(
+                            "❌ git fetch origin main falló; actualización "
+                            f"cancelada sin tocar nada: {_truncar(salida)}"
+                        ),
+                        head_antes=head_antes,
+                    )
+
+                # 4. Obtener rutas entrantes desde origin/main
+                rc, salida = await self._runner(
+                    ["git", "diff", "--name-only", "HEAD..origin/main"],
+                    self.project_dir,
+                )
+                if rc != 0:
+                    return ResultadoActualizacion(
+                        ok=False,
+                        mensaje=(
+                            "❌ No se pudieron comprobar los cambios entrantes "
+                            "(HEAD..origin/main); actualización cancelada sin "
+                            f"tocar nada: {_truncar(salida)}"
+                        ),
+                        head_antes=head_antes,
+                    )
+                rutas_entrantes = [
+                    _desentrecomillar_ruta(linea)
+                    for linea in salida.splitlines()
+                    if linea.strip()
+                ]
+
+                # 5. Inspeccionar estado local con porcelain=v1 -uall
+                rc, salida = await self._runner(
+                    ["git", "status", "--porcelain=v1", "-uall"],
+                    self.project_dir,
+                )
+                if rc != 0:
+                    return ResultadoActualizacion(
+                        ok=False,
+                        mensaje=(
+                            "❌ Error al comprobar git status; actualización "
+                            f"cancelada sin tocar nada: {_truncar(salida)}"
+                        ),
+                        head_antes=head_antes,
+                    )
+
+                conflictos, no_seguidos, seguidos = _parsear_status_porcelain(
+                    salida,
+                )
+
+                # 6. Cancelar si hay conflictos sin fusionar
+                if conflictos:
+                    lista_conflictos = _formatear_lista_rutas(conflictos)
+                    return ResultadoActualizacion(
+                        ok=False,
+                        mensaje=(
+                            "⚠️ Hay conflictos sin fusionar en la Pi "
+                            f"({lista_conflictos}); actualización cancelada "
+                            "sin tocar nada."
+                        ),
+                        head_antes=head_antes,
+                    )
+
+                # 7. Comprobar colisiones de archivos no seguidos con entrantes
+                colisiones = [
+                    ruta_ns
+                    for ruta_ns in no_seguidos
+                    if any(
+                        _rutas_colisionan(ruta_ns, ruta_ent)
+                        for ruta_ent in rutas_entrantes
+                    )
+                ]
+                if colisiones:
+                    lista_colisiones = _formatear_lista_rutas(colisiones)
+                    return ResultadoActualizacion(
+                        ok=False,
+                        mensaje=(
+                            "⚠️ Archivo no seguido colisiona con cambios "
+                            f"entrantes ({lista_colisiones}); actualización "
+                            "cancelada sin tocar nada."
+                        ),
+                        head_antes=head_antes,
+                    )
+                resumen.no_seguidos_ignorados = len(no_seguidos)
+
+                # 8. Clasificar cambios seguidos (solo modo vs contenido)
+                if seguidos:
+                    rc, salida = await self._runner(
+                        [
+                            "git",
+                            "-c",
+                            "core.fileMode=false",
+                            "diff",
+                            "HEAD",
+                            "--name-only",
+                        ],
+                        self.project_dir,
+                    )
+                    if rc != 0:
+                        return ResultadoActualizacion(
+                            ok=False,
+                            mensaje=(
+                                "❌ Error al clasificar cambios locales; "
+                                "actualización cancelada sin tocar nada: "
+                                f"{_truncar(salida)}"
+                            ),
+                            head_antes=head_antes,
+                        )
+                    rutas_contenido_git = {
+                        _desentrecomillar_ruta(linea)
+                        for linea in salida.splitlines()
+                        if linea.strip()
+                    }
+
+                    rutas_solo_modo: list[str] = []
+                    rutas_stash_args: list[str] = []
+                    rutas_contenido_mostrar: list[str] = []
+
+                    for vieja, nueva in seguidos:
+                        if nueva is not None:
+                            es_contenido = (
+                                vieja in rutas_contenido_git
+                                or nueva in rutas_contenido_git
+                            )
+                            if es_contenido:
+                                rutas_stash_args.extend([vieja, nueva])
+                                rutas_contenido_mostrar.append(
+                                    f"{vieja} -> {nueva}"
+                                )
+                            else:
+                                rutas_solo_modo.extend([vieja, nueva])
+                        else:
+                            if vieja in rutas_contenido_git:
+                                rutas_stash_args.append(vieja)
+                                rutas_contenido_mostrar.append(vieja)
+                            else:
+                                rutas_solo_modo.append(vieja)
+
+                    rutas_solo_modo = list(dict.fromkeys(rutas_solo_modo))
+                    rutas_stash_args = list(dict.fromkeys(rutas_stash_args))
+
+                    # 9. Descartar cambios solo de modo sin perder contenido
+                    if rutas_solo_modo:
+                        rc, salida = await self._runner(
+                            ["git", "checkout", "HEAD", "--", *rutas_solo_modo],
+                            self.project_dir,
+                        )
+                        if rc != 0:
+                            return ResultadoActualizacion(
+                                ok=False,
+                                mensaje=(
+                                    "❌ No se pudieron descartar los cambios "
+                                    "solo de modo; actualización cancelada: "
+                                    f"{_truncar(salida)}"
+                                ),
+                                head_antes=head_antes,
+                            )
+                        resumen.solo_modo_descartados = len(rutas_solo_modo)
+
+                    # 10. Apartar cambios de contenido en stash con marca UTC
+                    if rutas_stash_args:
+                        marca_utc = datetime.now(timezone.utc).strftime(
+                            "%Y%m%d-%H%M%S"
+                        )
+                        marca_stash = f"vault-update-{marca_utc}"
+                        rc, salida = await self._runner(
+                            [
+                                "git",
+                                "stash",
+                                "push",
+                                "-m",
+                                marca_stash,
+                                "--",
+                                *rutas_stash_args,
+                            ],
+                            self.project_dir,
+                        )
+                        if rc != 0 or "Saved working directory" not in salida:
+                            nota_parcial = resumen.formatear_nota()
+                            return ResultadoActualizacion(
+                                ok=False,
+                                mensaje=(
+                                    "❌ No se pudieron apartar los cambios de "
+                                    "contenido en stash; actualización "
+                                    f"cancelada sin pull: {_truncar(salida)}"
+                                    f"{nota_parcial}"
+                                ),
+                                head_antes=head_antes,
+                            )
+
+                        rc_ref, salida_ref = await self._runner(
+                            ["git", "stash", "list", "-1", "--format=%gd"],
+                            self.project_dir,
+                        )
+                        stash_ref = (
+                            salida_ref.strip()
+                            if (rc_ref == 0 and salida_ref.strip())
+                            else None
+                        )
+                        resumen.rutas_apartadas = rutas_contenido_mostrar
+                        resumen.stash_marca = marca_stash
+                        resumen.stash_ref = stash_ref
+
+                nota_pre_pull = resumen.formatear_nota()
+
+                # 11. Actualizar con fast-forward
                 rc, salida = await self._runner(
                     ["git", "pull", "--ff-only", "origin", "main"],
                     self.project_dir,
@@ -182,19 +504,24 @@ class ActualizadorPi:
                 if rc != 0:
                     return ResultadoActualizacion(
                         ok=False,
-                        mensaje=f"❌ git pull falló: {_truncar(salida)}",
+                        mensaje=(
+                            f"❌ git pull falló: {_truncar(salida)}"
+                            f"{nota_pre_pull}"
+                        ),
                         head_antes=head_antes,
                     )
 
-                # 5. Obtener nuevo HEAD
+                # 12. Obtener nuevo HEAD
                 rc, salida = await self._runner(
                     ["git", "rev-parse", "HEAD"],
                     self.project_dir,
                 )
                 nuevo_head = salida.strip()
-                head_despues = nuevo_head if (rc == 0 and nuevo_head) else head_antes
+                head_despues = (
+                    nuevo_head if (rc == 0 and nuevo_head) else head_antes
+                )
 
-                # 6. Reiniciar API
+                # 13. Reiniciar API
                 rc, _ = await self._runner(
                     ["sudo", "-n", "systemctl", "restart", "vault_api.service"],
                     self.project_dir,
@@ -204,9 +531,10 @@ class ActualizadorPi:
                         motivo="no se pudo reiniciar vault_api.service",
                         head_antes=head_antes,
                         head_despues=head_despues,
+                        nota_pre_pull=nota_pre_pull,
                     )
 
-                # 7. Verificar salud de la API
+                # 14. Verificar salud de la API
                 health_ok = await self._verificar_health(intentos=5)
                 if not health_ok:
                     return await self._rollback(
@@ -216,9 +544,10 @@ class ActualizadorPi:
                         ),
                         head_antes=head_antes,
                         head_despues=head_despues,
+                        nota_pre_pull=nota_pre_pull,
                     )
 
-                # 8. Verificar protección de /api/items sin token
+                # 15. Verificar protección de /api/items sin token
                 items_ok, ultimo_items = await self._verificar_items_sin_token(
                     intentos=3,
                 )
@@ -230,9 +559,10 @@ class ActualizadorPi:
                         ),
                         head_antes=head_antes,
                         head_despues=head_despues,
+                        nota_pre_pull=nota_pre_pull,
                     )
 
-                # 10. Éxito
+                # 16. Éxito
                 corto_antes = _head_corto(head_antes)
                 corto_despues = _head_corto(head_despues)
                 if head_antes == head_despues:
@@ -251,16 +581,20 @@ class ActualizadorPi:
                     )
                 return ResultadoActualizacion(
                     ok=True,
-                    mensaje=mensaje,
+                    mensaje=f"{mensaje}{nota_pre_pull}",
                     head_antes=head_antes,
                     head_despues=head_despues,
                     reiniciar_bot=True,
                 )
             except Exception as exc:
                 detalle = _truncar(str(exc) or type(exc).__name__)
+                nota_pre_pull = resumen.formatear_nota()
                 return ResultadoActualizacion(
                     ok=False,
-                    mensaje=f"❌ Error inesperado durante la actualización: {detalle}",
+                    mensaje=(
+                        "❌ Error inesperado durante la actualización: "
+                        f"{detalle}{nota_pre_pull}"
+                    ),
                     head_antes=head_antes,
                     head_despues=head_despues,
                     reiniciar_bot=False,
@@ -301,6 +635,7 @@ class ActualizadorPi:
         motivo: str,
         head_antes: str,
         head_despues: str,
+        nota_pre_pull: str = "",
     ) -> ResultadoActualizacion:
         errores: list[str] = []
 
@@ -325,19 +660,22 @@ class ActualizadorPi:
 
         health_ok = await self._verificar_health(intentos=3)
         if not health_ok:
-            errores.append("la API no respondió 200 en /api/health tras el rollback")
+            errores.append(
+                "la API no respondió 200 en /api/health tras el rollback"
+            )
 
         corto = _head_corto(head_antes)
         if not errores:
             mensaje = (
                 f"❌ Actualización fallida: {motivo}. Se restauró la versión "
-                f"anterior {corto} y se reinició la API."
+                f"anterior {corto} y se reinició la API.{nota_pre_pull}"
             )
         else:
             detalle = _truncar("; ".join(errores))
             mensaje = (
                 f"❌ Actualización fallida: {motivo}, y el rollback no se pudo "
                 f"completar ({detalle}); revisa la Pi por SSH (Tailscale)."
+                f"{nota_pre_pull}"
             )
 
         return ResultadoActualizacion(
