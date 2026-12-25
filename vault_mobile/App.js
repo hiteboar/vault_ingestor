@@ -75,6 +75,35 @@ const formatBytes = (bytes, decimals = 2) => {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 };
 
+// Tarea 81: Formatea fecha ISO UTC a hora local del dispositivo con desglose relativo
+function formatDeviceActivity(isoValue) {
+  if (!isoValue || typeof isoValue !== 'string' || isoValue === '—') return '—';
+  const date = new Date(isoValue);
+  if (Number.isNaN(date.getTime())) return '—';
+  let absoluta;
+  try {
+    absoluta = date.toLocaleString('es-ES', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  } catch (e) {
+    const pad = (n) => String(n).padStart(2, '0');
+    absoluta = `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}, ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+  const diffMs = Date.now() - date.getTime();
+  if (diffMs < 0) return absoluta;
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 1) return `ahora mismo · ${absoluta}`;
+  if (diffMin < 60) return `hace ${diffMin} min · ${absoluta}`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return `hace ${diffH} h · ${absoluta}`;
+  return absoluta;
+}
+
 function safeDecodeURIComponent(value) {
   try {
     return decodeURIComponent(value);
@@ -2725,7 +2754,7 @@ const handleConnectInvite = async () => {
                           .filter((c) => c && c !== 'root' && !c.startsWith('privado_'))
                       ),
                     ];
-                    const lastActivity = item.last_seen || item.linked_at || '—';
+                    const lastActivity = formatDeviceActivity(item.last_seen || item.linked_at);
                     const isCurrent = item.id === currentDeviceId;
 
                     return (
