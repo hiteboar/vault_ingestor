@@ -429,6 +429,7 @@ const handleConnectInvite = async () => {
   const [previewSrc, setPreviewSrc] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState(null);
+  const [previewActionBusy, setPreviewActionBusy] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [fileInfo, setFileInfo] = useState(null);
   const [infoLoading, setInfoLoading] = useState(false);
@@ -1341,14 +1342,47 @@ const handleConnectInvite = async () => {
     }
   };
 
-  const handleDownload = async () => {
-    if(!previewItem || !previewSrc) return;
+  const handleSavePreview = async () => {
+    if (!previewItem || !previewSrc || previewActionBusy) return;
+    const item = previewItem;
+    const src = previewSrc;
+    const ext = item.name.split('.').pop().toLowerCase();
+    const supported = ['jpg','jpeg','png','gif','webp','mp4','mov','m4v','avi','mkv','webm'];
+    if (!supported.includes(ext)) {
+        Alert.alert('Formato no compatible', 'Este formato no se puede guardar en la galería. Usa Compartir para guardarlo en otro sitio.');
+        return;
+    }
+    setPreviewActionBusy(true);
     try {
-        const fileUri = FileSystem.cacheDirectory + previewItem.name;
-        const downloadRes = await FileSystem.downloadAsync(previewSrc.uri, fileUri, { headers: previewSrc.headers });
+        const permission = await MediaLibrary.requestPermissionsAsync();
+        if (permission.status !== 'granted') {
+            Alert.alert('Permiso denegado', 'Se necesita acceso a tus fotos para poder descargar.');
+            return;
+        }
+        const fileUri = FileSystem.cacheDirectory + item.name;
+        const downloadRes = await FileSystem.downloadAsync(src.uri, fileUri, { headers: src.headers });
+        await MediaLibrary.saveToLibraryAsync(downloadRes.uri);
+        Alert.alert('Guardado', 'Archivo guardado en tu galería.');
+    } catch (e) {
+        Alert.alert('Error al guardar', e.message);
+    } finally {
+        setPreviewActionBusy(false);
+    }
+  };
+
+  const handleSharePreview = async () => {
+    if (!previewItem || !previewSrc || previewActionBusy) return;
+    const item = previewItem;
+    const src = previewSrc;
+    setPreviewActionBusy(true);
+    try {
+        const fileUri = FileSystem.cacheDirectory + item.name;
+        const downloadRes = await FileSystem.downloadAsync(src.uri, fileUri, { headers: src.headers });
         await Sharing.shareAsync(downloadRes.uri);
     } catch (e) {
-        alert('Download error: ' + e.message);
+        Alert.alert('Error al compartir', e.message);
+    } finally {
+        setPreviewActionBusy(false);
     }
   };
 
@@ -2222,20 +2256,49 @@ const handleConnectInvite = async () => {
                   })()}
 
                   <View style={[styles.modalActionsRow, { bottom: Math.max(insets.bottom, 16) + 25 }]}>
-                      <TouchableOpacity 
-                        style={[styles.modalActionCircle, (!previewSrc) && styles.buttonDisabled]} 
-                        onPress={handleDownload}
-                        disabled={!previewSrc}
-                      >
-                          <MaterialCommunityIcons name="download" size={24} color="#fff" />
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.modalActionCircle} onPress={loadFileInfo}>
-                          <MaterialCommunityIcons name="information-variant" size={24} color="#fff" />
-                      </TouchableOpacity>
-                      {role === 'admin' && (
-                          <TouchableOpacity style={[styles.modalActionCircle, {backgroundColor: '#ef4444'}]} onPress={handleDeleteItem}>
-                               <MaterialCommunityIcons name="trash-can-outline" size={24} color="#fff" />
+                      <View style={{alignItems: 'center', width: 60}}>
+                          <TouchableOpacity 
+                            style={[styles.modalActionCircle, (!previewSrc || previewActionBusy) && styles.buttonDisabled]} 
+                            onPress={handleSavePreview}
+                            disabled={!previewSrc || previewActionBusy}
+                            accessibilityLabel="Guardar en galería"
+                          >
+                              <MaterialCommunityIcons name="download" size={24} color="#fff" />
                           </TouchableOpacity>
+                          <Text style={{color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 4}}>Guardar</Text>
+                      </View>
+                      <View style={{alignItems: 'center', width: 60}}>
+                          <TouchableOpacity 
+                            style={[styles.modalActionCircle, (!previewSrc || previewActionBusy) && styles.buttonDisabled]} 
+                            onPress={handleSharePreview}
+                            disabled={!previewSrc || previewActionBusy}
+                            accessibilityLabel="Compartir"
+                          >
+                              <MaterialCommunityIcons name="share-variant" size={24} color="#fff" />
+                          </TouchableOpacity>
+                          <Text style={{color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 4}}>Compartir</Text>
+                      </View>
+                      <View style={{alignItems: 'center', width: 60}}>
+                          <TouchableOpacity 
+                            style={styles.modalActionCircle} 
+                            onPress={loadFileInfo}
+                            accessibilityLabel="Información"
+                          >
+                              <MaterialCommunityIcons name="information-variant" size={24} color="#fff" />
+                          </TouchableOpacity>
+                          <Text style={{color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 4}}>Info</Text>
+                      </View>
+                      {role === 'admin' && (
+                          <View style={{alignItems: 'center', width: 60}}>
+                              <TouchableOpacity 
+                                style={[styles.modalActionCircle, {backgroundColor: '#ef4444'}]} 
+                                onPress={handleDeleteItem}
+                                accessibilityLabel="Eliminar"
+                              >
+                                   <MaterialCommunityIcons name="trash-can-outline" size={24} color="#fff" />
+                              </TouchableOpacity>
+                              <Text style={{color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 4}}>Eliminar</Text>
+                          </View>
                       )}
                   </View>
               </View>
