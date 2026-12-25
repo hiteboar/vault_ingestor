@@ -15,7 +15,8 @@ import {
   PanResponder,
   ScrollView,
   Switch,
-  Platform
+  Platform,
+  RefreshControl
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
@@ -190,6 +191,7 @@ function MainApp() {
   const insets = useSafeAreaInsets();
   const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [avisoConexion, setAvisoConexion] = useState('');
   const datosCargadosRef = useRef(false);
   const [view, setView] = useState('gallery'); // 'gallery', 'stats', or 'map'
@@ -740,6 +742,15 @@ const handleConnectInvite = async () => {
       }
     } finally {
       if (showLoading) setLoading(false);
+    }
+  };
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await loadData(false);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -1890,9 +1901,40 @@ const handleConnectInvite = async () => {
             data={getProcessedItems()}
             numColumns={1}
             keyExtractor={(item) => item.id}
-            contentContainerStyle={styles.gallery}
+            contentContainerStyle={[styles.gallery, { flexGrow: 1 }]}
             renderItem={renderRow}
-            ListEmptyComponent={<Text style={{color:'#64748b', textAlign:'center', marginTop: 50}}>No files in this folder</Text>}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                colors={['#3b82f6']}
+                tintColor="#3b82f6"
+              />
+            }
+            ListEmptyComponent={
+              <View style={styles.emptyStateContainer}>
+                <MaterialCommunityIcons name="folder-open-outline" size={48} color="#475569" />
+                <Text style={styles.emptyStateText}>No hay archivos en esta carpeta</Text>
+                <View style={styles.emptyStateActions}>
+                  <TouchableOpacity 
+                    style={styles.emptyActionBtn} 
+                    onPress={() => setUploadMenuVisible(true)}
+                    accessibilityLabel="Subir archivos"
+                  >
+                    <MaterialCommunityIcons name="upload" size={18} color="#fff" style={{marginRight: 6}} />
+                    <Text style={styles.emptyActionText}>Subir archivos</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity 
+                    style={styles.emptyActionBtnSecondary} 
+                    onPress={() => setNewFolderModal(true)}
+                    accessibilityLabel="Crear carpeta"
+                  >
+                    <MaterialCommunityIcons name="folder-plus-outline" size={18} color="#fff" style={{marginRight: 6}} />
+                    <Text style={styles.emptyActionText}>Crear carpeta</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            }
             // OPTIMIZACIONES DE RENDIMIENTO
             windowSize={7} // Renders 3 screens above/below viewport
             maxToRenderPerBatch={10} // Controls how many items are rendered per batch
@@ -3307,6 +3349,48 @@ const styles = StyleSheet.create({
   deleteFolderBtn: { padding: 5 },
   deleteFolderText: { color: '#ef4444', fontSize: 11, fontWeight: 'bold' },
   gallery: { padding: 2, paddingBottom: 100 },
+  emptyStateContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingTop: 60,
+    paddingBottom: 60,
+  },
+  emptyStateText: {
+    color: '#94a3b8',
+    fontSize: 16,
+    textAlign: 'center',
+    marginTop: 16,
+    marginBottom: 24,
+  },
+  emptyStateActions: {
+    flexDirection: 'row',
+    gap: 12,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+  },
+  emptyActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#3b82f6',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  emptyActionBtnSecondary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#334155',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  emptyActionText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
   imageContainer: { margin: 2, width: ITEM_WIDTH, height: ITEM_WIDTH, borderRadius: 8, overflow: 'hidden', backgroundColor: '#1e293b' },
   thumbnail: { width: '100%', height: '100%' },
   gpsBadge: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(15,23,42,0.75)', borderRadius: 10, padding: 3, zIndex: 3 },
