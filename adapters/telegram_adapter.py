@@ -291,8 +291,9 @@ class TelegramAdapter:
             async def restart_bot():
                 await asyncio.sleep(2)
                 subprocess.run(
-                    ["sudo", "systemctl", "restart", "vault_bot.service"],
+                    ["sudo", "-n", "systemctl", "restart", "vault_bot.service"],
                     check=False,
+                    timeout=30,
                 )
             asyncio.create_task(restart_bot())
 

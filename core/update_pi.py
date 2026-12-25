@@ -196,7 +196,7 @@ class ActualizadorPi:
 
                 # 6. Reiniciar API
                 rc, _ = await self._runner(
-                    ["sudo", "systemctl", "restart", "vault_api.service"],
+                    ["sudo", "-n", "systemctl", "restart", "vault_api.service"],
                     self.project_dir,
                 )
                 if rc != 0:
@@ -315,7 +315,7 @@ class ActualizadorPi:
                 )
 
         rc_restart, out_restart = await self._runner(
-            ["sudo", "systemctl", "restart", "vault_api.service"],
+            ["sudo", "-n", "systemctl", "restart", "vault_api.service"],
             self.project_dir,
         )
         if rc_restart != 0:
