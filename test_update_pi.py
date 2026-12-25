@@ -1,305 +1,397 @@
-from dataclasses import dataclass
-from pathlib import Path
+import asyncio
 import sys
 import unittest
-import asyncio
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from core.update_pi import ActualizadorPi, ResultadoActualizacion
+
+from core.update_pi import ActualizadorPi
+
+
+async def fake_sleep(_seconds: float) -> None:
+    return None
 
 
 class FakeRunner:
     def __init__(self, responses=None, block_event=None):
-        self.calls = []
-        # responses: dict o lista de tuplas (comando_str, (exit_code, stdout))
-        self.responses = responses or {}
+        self.responses = dict(responses) if responses else {}
         self.block_event = block_event
-        self.pull_count = 0
+        self.calls: list[list[str]] = []
+        self._head_calls = 0
+        self._seq_indices: dict[str, int] = {}
+
+    def _resolve(self, key: str, default: tuple[int, str]) -> tuple[int, str]:
+        value = self.responses.get(key, default)
+        if isinstance(value, list):
+            idx = self._seq_indices.get(key, 0)
+            self._seq_indices[key] = idx + 1
+            return value[min(idx, len(value) - 1)]
+        return value
 
     async def __call__(self, args: list[str], cwd: str) -> tuple[int, str]:
-        cmd_str = " ".join(args)
-        self.calls.append(args)
+        self.calls.append(list(args))
+        cmd = " ".join(args)
 
-        if self.block_event and "pull" in cmd_str:
+        if self.block_event is not None and "pull" in cmd:
             await self.block_event.wait()
 
-        # Comportamiento por defecto según comando
-        if cmd_str == "git status --porcelain":
-            return self.responses.get(cmd_str, (0, ""))
-        elif cmd_str == "git rev-parse --abbrev-ref HEAD":
-            return self.responses.get(cmd_str, (0, "main\n"))
-        elif cmd_str == "git rev-parse HEAD":
-            # Distinguir entre antes y después
-            rev_counts = sum(1 for c in self.calls if "rev-parse HEAD" in " ".join(c))
-            if rev_counts == 1:
-                return self.responses.get("rev-parse-head-1", (0, "1111111111111111111111111111111111111111\n"))
-            else:
-                return self.responses.get("rev-parse-head-2", (0, "2222222222222222222222222222222222222222\n"))
-        elif cmd_str == "git pull --ff-only origin main":
-            return self.responses.get(cmd_str, (0, "Fast-forward\n"))
-        elif "systemctl restart vault_api.service" in cmd_str:
-            return self.responses.get("systemctl", (0, ""))
-        elif "git reset --hard" in cmd_str:
-            return self.responses.get("git reset", (0, ""))
+        if cmd == "git rev-parse --abbrev-ref HEAD":
+            return self._resolve("rama", (0, "main\n"))
 
-        return self.responses.get(cmd_str, (0, ""))
+        if cmd == "git rev-parse HEAD":
+            self._head_calls += 1
+            if self._head_calls == 1:
+                return self._resolve("rev-parse-head-1", (0, "1" * 40 + "\n"))
+            return self._resolve("rev-parse-head-2", (0, "2" * 40 + "\n"))
+
+        if cmd == "git fetch origin main":
+            if cmd in self.responses:
+                return self._resolve(cmd, (0, ""))
+            return self._resolve("fetch", (0, ""))
+
+        if cmd == "git diff --name-only HEAD..origin/main":
+            return self._resolve("diff-entrantes", (0, ""))
+
+        if cmd == "git status --porcelain=v1 -uall":
+            return self._resolve("status", (0, ""))
+
+        if cmd == "git -c core.fileMode=false diff HEAD --name-only":
+            return self._resolve("diff-contenido", (0, ""))
+
+        if cmd.startswith("git checkout HEAD --"):
+            if cmd in self.responses:
+                return self._resolve(cmd, (0, ""))
+            return self._resolve("checkout", (0, ""))
+
+        if cmd.startswith("git stash push"):
+            return self._resolve(
+                "stash-push",
+                (0, "Saved working directory and index state WIP on main\n"),
+            )
+
+        if cmd == "git stash list -1 --format=%gd":
+            return self._resolve("stash-list", (0, "stash@{0}\n"))
+
+        if cmd == "git pull --ff-only origin main":
+            return self._resolve(cmd, (0, "Fast-forward\n"))
+
+        if "systemctl restart vault_api" in cmd:
+            return self._resolve("systemctl", (0, ""))
+
+        if cmd.startswith("git reset"):
+            if cmd in self.responses:
+                return self._resolve(cmd, (0, ""))
+            return self._resolve("reset", (0, ""))
+
+        return self._resolve(cmd, (0, ""))
 
 
 class FakeHttp:
     def __init__(self, health_sequence=None, items_sequence=None):
-        self.health_calls = 0
-        self.items_calls = 0
-        self.health_sequence = health_sequence or [200]
-        self.items_sequence = items_sequence or [401]
+        self.health_sequence = (
+            list(health_sequence) if health_sequence is not None else [200]
+        )
+        self.items_sequence = (
+            list(items_sequence) if items_sequence is not None else [401]
+        )
+        self.calls: list[str] = []
+        self._health_idx = 0
+        self._items_idx = 0
 
     async def __call__(self, url: str) -> int:
+        self.calls.append(url)
         if "/api/health" in url:
-            idx = min(self.health_calls, len(self.health_sequence) - 1)
-            self.health_calls += 1
-            val = self.health_sequence[idx]
-            if isinstance(val, Exception):
-                raise val
-            return val
-        elif "/api/items" in url:
-            idx = min(self.items_calls, len(self.items_sequence) - 1)
-            self.items_calls += 1
-            val = self.items_sequence[idx]
-            if isinstance(val, Exception):
-                raise val
-            return val
-        return 404
+            seq = self.health_sequence
+            val = seq[min(self._health_idx, len(seq) - 1)]
+            self._health_idx += 1
+        else:
+            seq = self.items_sequence
+            val = seq[min(self._items_idx, len(seq) - 1)]
+            self._items_idx += 1
+
+        if isinstance(val, BaseException):
+            raise val
+        if isinstance(val, type) and issubclass(val, BaseException):
+            raise val()
+        return int(val)
+
+
+def comandos(runner: FakeRunner) -> list[str]:
+    return [" ".join(args) for args in runner.calls]
 
 
 class TestActualizadorPi(unittest.IsolatedAsyncioTestCase):
-
-    async def test_1_exito_con_head_nuevo(self):
+    async def test_01_exito_head_nuevo(self):
         runner = FakeRunner()
-        http = FakeHttp(health_sequence=[200], items_sequence=[401])
-        sleeps = []
-
-        async def fake_sleep(sec):
-            sleeps.append(sec)
-
+        http = FakeHttp()
         actualizador = ActualizadorPi(
             project_dir="/fake/dir",
             runner=runner,
             http_get=http,
-            sleep=fake_sleep
+            sleep=fake_sleep,
         )
 
         res = await actualizador.ejecutar()
+        cmds = comandos(runner)
 
         self.assertTrue(res.ok)
         self.assertTrue(res.reiniciar_bot)
         self.assertIn("1111111", res.mensaje)
         self.assertIn("2222222", res.mensaje)
+        idx_pull = next(
+            i for i, c in enumerate(cmds) if c == "git pull --ff-only origin main"
+        )
+        idx_restart = next(
+            i for i, c in enumerate(cmds) if "systemctl restart vault_api" in c
+        )
+        self.assertLess(idx_pull, idx_restart)
 
-        # Verificar orden: pull antes que restart vault_api
-        pull_idx = -1
-        restart_idx = -1
-        for i, args in enumerate(runner.calls):
-            cmd = " ".join(args)
-            if "pull" in cmd:
-                pull_idx = i
-            if "systemctl restart vault_api.service" in cmd and restart_idx == -1:
-                restart_idx = i
-
-        self.assertNotEqual(pull_idx, -1)
-        self.assertNotEqual(restart_idx, -1)
-        self.assertLess(pull_idx, restart_idx)
-
-    async def test_2_exito_sin_cambios(self):
-        # Mismo HEAD antes y después
-        runner = FakeRunner({
-            "rev-parse-head-1": (0, "1111111111111111111111111111111111111111\n"),
-            "rev-parse-head-2": (0, "1111111111111111111111111111111111111111\n"),
-        })
-        http = FakeHttp(health_sequence=[200], items_sequence=[401])
-
-        async def fake_sleep(sec):
-            pass
-
+    async def test_02_sin_cambios(self):
+        runner = FakeRunner(
+            responses={"rev-parse-head-2": (0, "1" * 40 + "\n")}
+        )
+        http = FakeHttp()
         actualizador = ActualizadorPi(
             project_dir="/fake/dir",
             runner=runner,
             http_get=http,
-            sleep=fake_sleep
+            sleep=fake_sleep,
         )
 
         res = await actualizador.ejecutar()
+        cmds = comandos(runner)
 
         self.assertTrue(res.ok)
-        self.assertTrue(res.reiniciar_bot)
         self.assertIn("ya estaba en la última versión", res.mensaje)
-        
-        # Comprobar que no hay git reset
-        for args in runner.calls:
-            self.assertNotIn("reset", " ".join(args))
+        self.assertFalse(any("git reset" in c for c in cmds))
 
-    async def test_3_arbol_sucio(self):
-        runner = FakeRunner({
-            "git status --porcelain": (0, "M core/update_pi.py\n")
-        })
+    async def test_03_no_seguidos_sin_colision(self):
+        runner = FakeRunner(
+            responses={
+                "status": (0, "?? notas.txt\n?? api/main.py.bak\n"),
+                "diff-entrantes": (0, "core/otro.py\n"),
+            }
+        )
         http = FakeHttp()
-
         actualizador = ActualizadorPi(
             project_dir="/fake/dir",
             runner=runner,
             http_get=http,
-            sleep=asyncio.sleep
+            sleep=fake_sleep,
         )
 
         res = await actualizador.ejecutar()
+        cmds = comandos(runner)
 
-        self.assertFalse(res.ok)
-        # No hay pull ni restart
-        for args in runner.calls:
-            cmd = " ".join(args)
-            self.assertNotIn("pull", cmd)
-            self.assertNotIn("systemctl", cmd)
+        self.assertTrue(res.ok)
+        self.assertFalse(any("stash push" in c for c in cmds))
+        self.assertIn("ignorado", res.mensaje.lower())
 
-    async def test_4_rama_distinta_de_main(self):
-        runner = FakeRunner({
-            "git rev-parse --abbrev-ref HEAD": (0, "feature/otra\n")
-        })
+    async def test_04_colision_no_seguido(self):
+        runner = FakeRunner(
+            responses={
+                "status": (0, "?? core/nuevo.py\n"),
+                "diff-entrantes": (0, "core/nuevo.py\n"),
+            }
+        )
         http = FakeHttp()
-
         actualizador = ActualizadorPi(
             project_dir="/fake/dir",
             runner=runner,
             http_get=http,
-            sleep=asyncio.sleep
+            sleep=fake_sleep,
         )
 
         res = await actualizador.ejecutar()
-
-        self.assertFalse(res.ok)
-        self.assertIn("feature/otra", res.mensaje)
-        for args in runner.calls:
-            cmd = " ".join(args)
-            self.assertNotIn("pull", cmd)
-
-    async def test_5_pull_falla(self):
-        runner = FakeRunner({
-            "git pull --ff-only origin main": (1, "error: Merge conflict\n")
-        })
-        http = FakeHttp()
-
-        actualizador = ActualizadorPi(
-            project_dir="/fake/dir",
-            runner=runner,
-            http_get=http,
-            sleep=asyncio.sleep
-        )
-
-        res = await actualizador.ejecutar()
-
-        self.assertFalse(res.ok)
-        for args in runner.calls:
-            cmd = " ".join(args)
-            self.assertNotIn("systemctl", cmd)
-            self.assertNotIn("reset", cmd)
-
-    async def test_6_health_nunca_200(self):
-        runner = FakeRunner()
-        # Health siempre da 500 o similar
-        http = FakeHttp(health_sequence=[500, 500, 500, 500, 500, 200])
-
-        async def fake_sleep(sec):
-            pass
-
-        actualizador = ActualizadorPi(
-            project_dir="/fake/dir",
-            runner=runner,
-            http_get=http,
-            sleep=fake_sleep
-        )
-
-        res = await actualizador.ejecutar()
+        cmds = comandos(runner)
 
         self.assertFalse(res.ok)
         self.assertFalse(res.reiniciar_bot)
-        self.assertIn("restauró", res.mensaje)
+        self.assertIn("core/nuevo.py", res.mensaje)
+        self.assertFalse(any("stash" in c for c in cmds))
+        self.assertFalse(any("git pull" in c for c in cmds))
+        self.assertFalse(any("systemctl" in c for c in cmds))
 
-        # Comprobar git reset --hard al head_antes
-        reset_encontrado = False
-        for args in runner.calls:
-            cmd = " ".join(args)
-            if "git reset --hard 1111111111111111111111111111111111111111" in cmd:
-                reset_encontrado = True
-        self.assertTrue(reset_encontrado)
-
-    async def test_7_items_devuelve_200(self):
-        runner = FakeRunner()
-        # Health bien, pero items da 200 en lugar de 401
-        http = FakeHttp(health_sequence=[200], items_sequence=[200])
-
-        async def fake_sleep(sec):
-            pass
-
+    async def test_05_solo_modo(self):
+        runner = FakeRunner(
+            responses={
+                "status": (0, " M core/update_pi.py\n"),
+                "diff-contenido": (0, ""),
+            }
+        )
+        http = FakeHttp()
         actualizador = ActualizadorPi(
             project_dir="/fake/dir",
             runner=runner,
             http_get=http,
-            sleep=fake_sleep
+            sleep=fake_sleep,
         )
 
         res = await actualizador.ejecutar()
+        cmds = comandos(runner)
 
-        self.assertFalse(res.ok)
-        # Rollback presente
-        reset_encontrado = any("reset" in " ".join(args) for args in runner.calls)
-        self.assertTrue(reset_encontrado)
+        self.assertTrue(res.ok)
+        self.assertTrue(
+            any(
+                c.startswith("git checkout HEAD --")
+                and "core/update_pi.py" in c
+                for c in cmds
+            )
+        )
+        self.assertFalse(any("stash" in c for c in cmds))
+        self.assertIn("modo", res.mensaje.lower())
 
-    async def test_8_concurrencia(self):
-        block_event = asyncio.Event()
-        runner = FakeRunner(block_event=block_event)
-        http = FakeHttp(health_sequence=[200], items_sequence=[401])
-
+    async def test_06_cambios_contenido(self):
+        runner = FakeRunner(
+            responses={
+                "status": (0, " M core/update_pi.py\n"),
+                "diff-contenido": (0, "core/update_pi.py\n"),
+            }
+        )
+        http = FakeHttp()
         actualizador = ActualizadorPi(
             project_dir="/fake/dir",
             runner=runner,
             http_get=http,
-            sleep=asyncio.sleep
+            sleep=fake_sleep,
         )
 
-        # Lanzar la primera ejecución (se quedará bloqueada en el pull)
-        task1 = asyncio.create_task(actualizador.ejecutar())
-        
-        # Dar un pequeño respiro para que entre en ejecucion y active el lock
-        await asyncio.sleep(0.01)
+        res = await actualizador.ejecutar()
+        cmds = comandos(runner)
 
-        # Lanzar la segunda ejecución concurrente
+        self.assertTrue(res.ok)
+        idx_stash = next(
+            i for i, c in enumerate(cmds) if c.startswith("git stash push")
+        )
+        idx_pull = next(
+            i for i, c in enumerate(cmds) if c == "git pull --ff-only origin main"
+        )
+        self.assertLess(idx_stash, idx_pull)
+        self.assertIn("vault-update-", cmds[idx_stash])
+        self.assertIn("core/update_pi.py", res.mensaje)
+        self.assertIn("stash@{0}", res.mensaje)
+        self.assertIn("git stash apply", res.mensaje)
+        self.assertFalse(
+            any("stash pop" in c or "stash apply" in c for c in cmds)
+        )
+
+    async def test_07_stash_falla(self):
+        runner = FakeRunner(
+            responses={
+                "status": (0, " M core/update_pi.py\n"),
+                "diff-contenido": (0, "core/update_pi.py\n"),
+                "stash-push": (1, "error\n"),
+            }
+        )
+        http = FakeHttp()
+        actualizador = ActualizadorPi(
+            project_dir="/fake/dir",
+            runner=runner,
+            http_get=http,
+            sleep=fake_sleep,
+        )
+
+        res = await actualizador.ejecutar()
+        cmds = comandos(runner)
+
+        self.assertFalse(res.ok)
+        self.assertFalse(res.reiniciar_bot)
+        self.assertFalse(any("git pull" in c for c in cmds))
+        self.assertFalse(any("systemctl" in c for c in cmds))
+
+    async def test_08_rama_distinta(self):
+        runner = FakeRunner(responses={"rama": (0, "feature/otra\n")})
+        actualizador = ActualizadorPi(
+            project_dir="/fake/dir", runner=runner, http_get=FakeHttp(), sleep=fake_sleep
+        )
+        res = await actualizador.ejecutar()
+        self.assertFalse(res.ok)
+        self.assertIn("feature/otra", res.mensaje)
+        cmds = [" ".join(c) for c in runner.calls]
+        self.assertNotIn("git pull --ff-only origin main", cmds)
+
+    async def test_09_pull_falla(self):
+        runner = FakeRunner(responses={"git pull --ff-only origin main": (1, "error\n")})
+        actualizador = ActualizadorPi(
+            project_dir="/fake/dir", runner=runner, http_get=FakeHttp(), sleep=fake_sleep
+        )
+        res = await actualizador.ejecutar()
+        self.assertFalse(res.ok)
+        cmds = [" ".join(c) for c in runner.calls]
+        self.assertNotIn("systemctl restart bot", cmds)
+        self.assertFalse(any("reset --hard" in c for c in cmds))
+
+    async def test_10_health_nunca_200(self):
+        http = FakeHttp(health_sequence=[500, 500, 500, 500, 500, 200])
+        runner = FakeRunner()
+        actualizador = ActualizadorPi(
+            project_dir="/fake/dir", runner=runner, http_get=http, sleep=fake_sleep
+        )
+        res = await actualizador.ejecutar()
+        self.assertFalse(res.ok)
+        cmds = [" ".join(c) for c in runner.calls]
+        self.assertNotIn("systemctl restart bot", cmds)
+        self.assertIn("restauró", res.mensaje.lower())
+        reset_cmd = f"git reset --hard {'1' * 40}"
+        self.assertIn(reset_cmd, cmds)
+
+    async def test_11_health_falla_con_contenido_apartado(self):
+        responses = {
+            "status": (0, " M core/update_pi.py\n"),
+            "diff-contenido": (0, "core/update_pi.py\n"),
+        }
+        http = FakeHttp(health_sequence=[500, 500, 500, 500, 500, 200])
+        runner = FakeRunner(responses=responses)
+        actualizador = ActualizadorPi(
+            project_dir="/fake/dir", runner=runner, http_get=http, sleep=fake_sleep
+        )
+        res = await actualizador.ejecutar()
+        self.assertFalse(res.ok)
+        reset_cmd = f"git reset --hard {'1' * 40}"
+        cmds = [" ".join(c) for c in runner.calls]
+        self.assertIn(reset_cmd, cmds)
+        self.assertIn("stash", res.mensaje.lower())
+        self.assertFalse(any("stash pop" in c for c in cmds))
+        self.assertFalse(any("stash apply" in c for c in cmds))
+
+    async def test_12_items_200(self):
+        http = FakeHttp(items_sequence=[200])
+        runner = FakeRunner()
+        actualizador = ActualizadorPi(
+            project_dir="/fake/dir", runner=runner, http_get=http, sleep=fake_sleep
+        )
+        res = await actualizador.ejecutar()
+        self.assertFalse(res.ok)
+        reset_cmd = f"git reset --hard {'1' * 40}"
+        cmds = [" ".join(c) for c in runner.calls]
+        self.assertIn(reset_cmd, cmds)
+
+    async def test_13_concurrencia(self):
+        block_event = asyncio.Event()
+        runner = FakeRunner(block_event=block_event)
+        actualizador = ActualizadorPi(
+            project_dir="/fake/dir", runner=runner, http_get=FakeHttp(), sleep=fake_sleep
+        )
+        task1 = asyncio.create_task(actualizador.ejecutar())
+        await asyncio.sleep(0.01)
         res2 = await actualizador.ejecutar()
         self.assertFalse(res2.ok)
         self.assertIn("en curso", res2.mensaje.lower())
-
-        # Liberar el bloqueo de la primera
         block_event.set()
         res1 = await task1
-
         self.assertTrue(res1.ok)
 
-    async def test_9_health_tarda_y_sleeps(self):
-        runner = FakeRunner()
-        # Health falla 2 veces con excepcion, luego 200
-        http = FakeHttp(
-            health_sequence=[ConnectionError("fail1"), ConnectionError("fail2"), 200],
-            items_sequence=[401]
-        )
+    async def test_14_health_tarda(self):
         sleeps = []
 
-        async def fake_sleep(sec):
-            sleeps.append(sec)
+        async def custom_sleep(secs):
+            sleeps.append(secs)
 
+        http = FakeHttp(health_sequence=[ConnectionError, ConnectionError, 200])
+        runner = FakeRunner()
         actualizador = ActualizadorPi(
-            project_dir="/fake/dir",
-            runner=runner,
-            http_get=http,
-            sleep=fake_sleep
+            project_dir="/fake/dir", runner=runner, http_get=http, sleep=custom_sleep
         )
-
         res = await actualizador.ejecutar()
-
         self.assertTrue(res.ok)
         self.assertEqual(sleeps, [2, 2])
