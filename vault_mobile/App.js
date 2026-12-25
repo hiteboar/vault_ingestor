@@ -2754,7 +2754,7 @@ const handleConnectInvite = async () => {
          </Modal>
        )}
 
-       {/* New Folder Modal */}
+       {/* Modal de nueva carpeta */}
        {newFolderModal && (
             <Modal visible={true} transparent={true} animationType="fade">
                <View style={styles.modalBg}>
