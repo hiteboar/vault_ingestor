@@ -37,6 +37,7 @@ import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
 const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
 const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, periodosDisponibles, agruparPorDia } = require('./mapCore');
+const { ZOOM_TOP_PX, alturaPanel, PANEL_BOTTOM, GAP, OVERLAY_TOP } = require('./mapLayoutCore');
 const { fechaHumana, lugarHumano, carpetaHumana, destinoSubida, miniaturaSubida, progresoHumano } = require('./previewCore');
 const { iniciales, colorAvatar, etiquetaRol, agruparPersonas, pasosInvitar, resumenCompartida, chipMapaCarpeta } = require('./familiaCore');
 const { CLAVE_ULTIMA_COMPROBACION, debeComprobarAuto, textoEstadoActualizacion } = require('./updatePolicy');
@@ -2600,7 +2601,7 @@ useEffect(() => {
         </View>
       ) : view === 'map' ? (() => {
   if (!mapHtmlRef.current) {
-    mapHtmlRef.current = { html: getMapHtml() };
+    mapHtmlRef.current = { html: getMapHtml(ZOOM_TOP_PX) };
   }
 
   const filteredItems = filtrarItemsMapa(items || [], {
@@ -2644,8 +2645,7 @@ useEffect(() => {
 
   const resumen = resumenLugar(panelItems);
   const rangoFechas = formatRangoFechas(resumen.desde, resumen.hasta);
-  const sheetHeight =
-    panelState === 'expandido' ? '62%' : panelState === 'medio' ? 190 : 36;
+  const sheetHeight = alturaPanel(panelState, height);
 
   const dayGroups = panelState === 'expandido' ? agruparPorDia(panelItems) : [];
 
@@ -2733,17 +2733,20 @@ useEffect(() => {
         style={{ flex: 1, backgroundColor: '#002e1a' }}
       />
 
+      {/* Orden visual: linea de tiempo arriba, chips debajo */}
       <View
         style={{
           position: 'absolute',
-          top: insets.top + 8,
+          top: OVERLAY_TOP,
           left: 12,
           right: 12,
           zIndex: 5,
+          flexDirection: 'column-reverse',
         }}
       >
         <FlatList
           horizontal
+          style={{ marginTop: GAP }}
           showsHorizontalScrollIndicator={false}
           data={chips}
           extraData={mapChip}
@@ -2784,7 +2787,7 @@ useEffect(() => {
 
         <View
           style={{
-            marginTop: 8,
+            marginTop: 0,
             backgroundColor: 'rgba(0, 46, 26, 0.88)',
             borderColor: 'rgba(212, 175, 55, 0.4)',
             borderWidth: 1,
@@ -2895,7 +2898,7 @@ useEffect(() => {
       <View
         style={[
           styles.placeSheet,
-          { bottom: Math.max(insets.bottom, 8) + 84, height: sheetHeight },
+          { bottom: PANEL_BOTTOM, height: sheetHeight },
         ]}
       >
         {panelState === 'retraido' ? (
@@ -4215,7 +4218,7 @@ useEffect(() => {
   );
 }
 
-function getMapHtml() {
+function getMapHtml(zoomTopPx) {
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -4294,7 +4297,7 @@ function getMapHtml() {
   }
   #controls {
     position: absolute;
-    top: 52px;
+    top: ${zoomTopPx}px;
     right: 12px;
     z-index: 30;
     display: flex;
