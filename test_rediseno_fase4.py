@@ -98,7 +98,7 @@ class TestRedisenoFase4(unittest.TestCase):
         """
         res = self.run_node(snippet)
         if res is None: return
-        self.assertEqual(res['root'], 'Mi timeline')
+        self.assertEqual(res['root'], 'Timeline')
         self.assertEqual(res['familia'], 'Familia')
 
     def test_miniatura_subida(self):

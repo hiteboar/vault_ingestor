@@ -119,11 +119,11 @@ function carpetaHumana(context, privateFolder) {
 
 function destinoSubida(currentFolder, privateFolder) {
   if (typeof currentFolder !== 'string') {
-    return 'Mi timeline';
+    return 'Timeline';
   }
   const limpio = currentFolder.trim();
   if (!limpio || limpio === 'root') {
-    return 'Mi timeline';
+    return 'Timeline';
   }
   if (
     typeof privateFolder === 'string' &&
