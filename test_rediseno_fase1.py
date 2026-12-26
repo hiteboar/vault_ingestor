@@ -31,3 +31,6 @@ def test_rediseno_fase1():
 
     # Assert: view inicial map
     assert "map" in content, "La vista inicial debe ser 'map'."
+
+    assert "paddingBottom: insets.bottom + 84" in content
+    assert "role === 'admin'" in content and "openInviteConfig" in content and "openDevices" in content

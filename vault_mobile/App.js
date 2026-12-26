@@ -1800,7 +1800,7 @@ const handleConnectInvite = async () => {
   }
 
   return (
-    <View style={[styles.container, { paddingBottom: insets.bottom }]}>
+    <View style={[styles.container, { paddingBottom: insets.bottom + 84 }]}>
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />       
       {/* Header */}
       {selectionMode ? (
