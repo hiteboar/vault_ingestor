@@ -154,6 +154,39 @@ export const fetchItemsPage = async (limit = 100, offset = 0) => {
   };
 };
 
+const cleanMapParams = (params = {}) =>
+    Object.fromEntries(
+        Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== null && v !== '')
+    );
+
+export const fetchMapClusters = async (params = {}) => {
+    const client = await getClient();
+    if (!client) throw new Error('Sin conexión con tu galería.');
+    const resp = await client.get('/api/map/clusters', { params: cleanMapParams(params) });
+    return resp.data;
+};
+
+export const fetchMapPlaces = async (params = {}) => {
+    const client = await getClient();
+    if (!client) throw new Error('Sin conexión con tu galería.');
+    const resp = await client.get('/api/map/places', { params: cleanMapParams(params) });
+    return resp.data;
+};
+
+export const fetchMapTrips = async (params = {}) => {
+    const client = await getClient();
+    if (!client) throw new Error('Sin conexión con tu galería.');
+    const resp = await client.get('/api/map/trips', { params: cleanMapParams(params) });
+    return resp.data;
+};
+
+export const renameMapPlace = async (placeId, nombre) => {
+    const client = await getClient();
+    if (!client) throw new Error('Sin conexión con tu galería.');
+    const resp = await client.put(`/api/map/places/${encodeURIComponent(placeId)}`, { nombre });
+    return resp.data;
+};
+
 export const fetchFoldersMeta = async () => {
     const client = await getClient();
     if (!client) throw new Error('Sin conexión con tu galería.');
