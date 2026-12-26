@@ -36,6 +36,7 @@ import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
 const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
 const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, periodosDisponibles, agruparPorDia } = require('./mapCore');
+const { fechaHumana, lugarHumano, carpetaHumana, destinoSubida, miniaturaSubida, progresoHumano } = require('./previewCore');
 import { AppState } from 'react-native';
 import { Linking, Share } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
@@ -2332,7 +2333,7 @@ useEffect(() => {
                 <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#004d2b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.35, shadowRadius: 4, zIndex: 100 }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                         <Text style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={1} ellipsizeMode="middle">
-                            {isCancellingUpload ? 'Cancelando...' : `(${uploadState.current}/${uploadState.total}) ${uploadState.currentFileName || 'Archivo'}`}
+                            {isCancellingUpload ? 'Cancelando...' : `Subiendo ${uploadState.currentFileName || 'archivo'} a ${destinoSubida(currentFolder, privateFolder)}`}
                         </Text>
                         <TouchableOpacity
                             onPress={() => {
@@ -2359,7 +2360,7 @@ useEffect(() => {
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                         <Text style={{ color: '#94a3b8', fontSize: 11 }}>{uploadState.statusText || 'Subiendo...'}</Text>
                         <Text style={{ color: '#d4af37', fontSize: 13, fontWeight: 'bold' }}>
-                            {uploadState.overallPercent || uploadState.filePercent || 0}%
+                            {progresoHumano(uploadState.overallPercent || uploadState.filePercent || 0, uploadState.current, uploadState.total)}
                         </Text>
                     </View>
                     
@@ -2392,9 +2393,15 @@ useEffect(() => {
                     ) : (
                         <View>
                             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                                <Text style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={1} ellipsizeMode="middle">
-                                    {(() => { const qp = uploadQueue.queueProgress(queueEntries, queueProgress); return `Subiendo en segundo plano${qp.currentIndex ? ` (archivo ${qp.currentIndex} de ${qp.batchTotal})` : ` (${queueEntries.length})`}: ${qp.currentName || ''}`; })()}
-                                </Text>
+                                {(() => { const actual = queueEntries.find((e) => e.status === 'uploading') || queueEntries[0]; const uri = miniaturaSubida(actual); return uri ? <Image source={{ uri }} style={{ width: 44, height: 44, borderRadius: 10, marginRight: 10 }} /> : null; })()}
+                                <View style={{ flex: 1, marginRight: 8 }}>
+                                    <Text style={{ color: '#fff', fontSize: 13, fontWeight: 'bold' }} numberOfLines={1} ellipsizeMode="middle">
+                                        {(() => { const qp = uploadQueue.queueProgress(queueEntries, queueProgress); return `Subiendo en segundo plano · ${progresoHumano(qp.overallPercent, qp.currentIndex, qp.batchTotal)}: ${qp.currentName || ''}`; })()}
+                                    </Text>
+                                    <Text style={{ color: '#a7c4b5', fontSize: 11 }} numberOfLines={1}>
+                                        {'Destino: ' + destinoSubida((queueEntries[0] || {}).folder, privateFolder)}
+                                    </Text>
+                                </View>
                                 <TouchableOpacity
                                     onPress={() => {
                                         Alert.alert('Cancelar subida', 'Se cancelará la subida en curso y se borrará su copia encolada.', [
@@ -2902,6 +2909,13 @@ useEffect(() => {
                   <TouchableOpacity style={[styles.modalClose, { top: Math.max(insets.top, 16) + 12 }]} onPress={closePreview}>
                       <Text style={styles.modalCloseText}>Cerrar</Text>
                   </TouchableOpacity>
+                  <View style={{ position: 'absolute', top: Math.max(insets.top, 16) + 12, left: 16, maxWidth: '68%', backgroundColor: 'rgba(0,46,26,0.82)', borderRadius: 14, paddingVertical: 10, paddingHorizontal: 14, borderWidth: 1, borderColor: 'rgba(212,175,55,0.45)' }} accessibilityLabel="Fecha y lugar de la foto">
+                      <Text style={{ color: '#fff', fontSize: 16, fontWeight: 'bold' }}>{fechaHumana(previewItem.timestamp)}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3 }}>
+                          <MaterialCommunityIcons name="map-marker" size={12} color="#d4af37" style={{ marginRight: 3 }} />
+                          <Text style={{ color: '#a7c4b5', fontSize: 12 }}>{lugarHumano(previewItem) + ' · ' + carpetaHumana(previewItem.context, privateFolder)}</Text>
+                      </View>
+                  </View>
                   
                   <TouchableOpacity style={styles.navBtnLeft} onPress={handlePrev}>
                       <MaterialCommunityIcons name="chevron-left" size={40} color="#fff" />
@@ -2993,7 +3007,7 @@ useEffect(() => {
                               <View style={styles.unsupportedCard}>
                                   <Text style={styles.unsupportedIcon}>📄</Text>
                                   <Text style={styles.unsupportedText}>Previsualización no disponible para .{ext}</Text>
-                                  <Text style={styles.unsupportedSub}>Download the file to see its content.</Text>
+                                  <Text style={styles.unsupportedSub}>Descarga el archivo para ver su contenido.</Text>
                               </View>
                           );
                       }
@@ -3070,7 +3084,7 @@ useEffect(() => {
                               <View>
                                   <Text style={styles.infoLabel}>Fecha</Text>
                                   <Text style={styles.infoValue}>
-                                      {fileInfo.timestamp ? fileInfo.timestamp.replace('T', ' ').replace('Z', '') : 'Unknown'}
+                                      {fechaHumana(fileInfo.timestamp)}
                                   </Text>
                               </View>
                               {fileInfo.gps && (
@@ -3091,7 +3105,7 @@ useEffect(() => {
               </View>
           </Modal>
       )}
-       {uploadMenuVisible && (<View style={[styles.uploadMenu,{bottom:Math.max(insets.bottom,8)+86,right:undefined,alignSelf:'center',position:'absolute',zIndex:1002}]}><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument}><MaterialCommunityIcons name="file-outline" size={20} color="#fff" /><Text style={styles.uploadMenuText}>Archivos</Text></TouchableOpacity><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia}><MaterialCommunityIcons name="image-outline" size={20} color="#fff" /><Text style={styles.uploadMenuText}>Fotos / Vídeos</Text></TouchableOpacity></View>)}
+       {uploadMenuVisible && (<View style={[styles.uploadMenu,{bottom:Math.max(insets.bottom,8)+86,right:undefined,alignSelf:'center',position:'absolute',zIndex:1002}]}><View style={{paddingHorizontal:12,paddingTop:8,paddingBottom:4}}><Text style={{color:'#a7c4b5',fontSize:12}}>Se guardará en</Text><Text style={{color:'#d4af37',fontSize:15,fontWeight:'bold'}}>{destinoSubida(currentFolder, privateFolder)}</Text></View><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument} accessibilityLabel="Subir archivos"><MaterialCommunityIcons name="file-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}>Archivos</Text><Text style={{color:'#a7c4b5',fontSize:11}}>Documentos y cualquier archivo</Text></View></TouchableOpacity><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia} accessibilityLabel="Subir fotos o vídeos"><MaterialCommunityIcons name="image-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}>Fotos / Vídeos</Text><Text style={{color:'#a7c4b5',fontSize:11}}>Desde tu galería</Text></View></TouchableOpacity></View>)}
 <View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
   <TouchableOpacity
     style={styles.bottomNavItem}
@@ -4723,13 +4737,13 @@ const styles = StyleSheet.create({
   fab: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#d4af37', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: {width:0,height:4}, shadowOpacity:0.3, shadowRadius:4, elevation:8, zIndex: 1000 },
   fabIcon: { fontSize: 28, color: '#fff' },
   galleryHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 15, borderBottomWidth: 1, borderBottomColor: '#004d2b', backgroundColor: '#002e1a' },
-  modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center' },
+  modalBg: { flex: 1, backgroundColor: '#001a0f', justifyContent: 'center', alignItems: 'center' },
   modalClose: { position: 'absolute', right: 20, zIndex: 10, padding: 10, backgroundColor: '#004d2b', borderRadius: 8 },
   modalCloseText: { color: '#fff', fontWeight: 'bold' },
   modalImage: { width: '100%', height: '100%' },
   modalImageContainer: { width: '90%', height: '70%', borderRadius: 12, overflow: 'hidden', backgroundColor: '#004d2b', justifyContent: 'center', alignItems: 'center' },
   spinner: { position: 'absolute' },
-  modalActionsRow: { flexDirection: 'row', gap: 15, position: 'absolute', width: '90%', justifyContent: 'center' },
+  modalActionsRow: { flexDirection: 'row', gap: 15, position: 'absolute', alignSelf: 'center', width: 'auto', backgroundColor: 'rgba(0,46,26,0.88)', borderRadius: 28, paddingVertical: 10, paddingHorizontal: 18, borderWidth: 1, borderColor: 'rgba(212,175,55,0.45)', justifyContent: 'center' },
   modalSmallBtn: { flex: 1, maxWidth: 180, backgroundColor: '#d4af37', padding: 18, borderRadius: 16, alignItems: 'center' },
   modalActionCircle: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#d4af37', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: {width:0,height:2}, shadowOpacity:0.3, shadowRadius:4, elevation:5 },
   promptCard: { backgroundColor: '#004d2b', padding: 25, borderRadius: 16, width: '85%', borderWidth: 1, borderColor: '#0a5c36' },
