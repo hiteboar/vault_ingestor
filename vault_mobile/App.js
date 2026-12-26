@@ -16,7 +16,8 @@ import {
   ScrollView,
   Switch,
   Platform,
-  RefreshControl
+  RefreshControl,
+  Animated
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
@@ -33,6 +34,7 @@ import { QrCode } from './qr';
 import * as uploadQueue from './uploadQueue';
 import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
+const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
 import { AppState } from 'react-native';
 import { Linking, Share } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
@@ -1380,7 +1382,195 @@ const handleConnectInvite = async () => {
     });
   };
 
+  const zoomScale = useRef(new Animated.Value(1)).current;
+  const zoomTranslateX = useRef(new Animated.Value(0)).current;
+  const zoomTranslateY = useRef(new Animated.Value(0)).current;
+  const zoomStateRef = useRef({
+    scale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    width: 0,
+    height: 0,
+    startScale: 1,
+    startOffsetX: 0,
+    startOffsetY: 0,
+    startPinchDist: 0,
+    grantTime: 0,
+    lastTapTime: 0,
+    isPinching: false,
+    isPanning: false,
+  });
+
+  const resetPreviewZoom = () => {
+    const z = zoomStateRef.current;
+    z.scale = 1;
+    z.offsetX = 0;
+    z.offsetY = 0;
+    z.startScale = 1;
+    z.startOffsetX = 0;
+    z.startOffsetY = 0;
+    z.startPinchDist = 0;
+    z.grantTime = 0;
+    z.lastTapTime = 0;
+    z.isPinching = false;
+    z.isPanning = false;
+    zoomScale.setValue(1);
+    zoomTranslateX.setValue(0);
+    zoomTranslateY.setValue(0);
+  };
+
+  const closePreview = () => {
+    resetPreviewZoom();
+    setPreviewItem(null);
+  };
+
+  const imagePanResponder = PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: (evt) => {
+      const z = zoomStateRef.current;
+      const touches = (evt && evt.nativeEvent && evt.nativeEvent.touches) || [];
+      z.grantTime = Date.now();
+      z.startOffsetX = z.offsetX;
+      z.startOffsetY = z.offsetY;
+      z.startScale = z.scale;
+      z.isPinching = false;
+      z.isPanning = false;
+      if (touches.length >= 2) {
+        z.startPinchDist = pinchDistance(touches);
+        z.isPinching = true;
+      } else {
+        z.startPinchDist = 0;
+      }
+    },
+    onPanResponderMove: (evt, gestureState) => {
+      const z = zoomStateRef.current;
+      const touches = (evt && evt.nativeEvent && evt.nativeEvent.touches) || [];
+
+      if (touches.length >= 2) {
+        const dist = pinchDistance(touches);
+        z.isPinching = true;
+        if (!z.startPinchDist || z.startPinchDist <= 0) {
+          z.startPinchDist = dist;
+          z.startScale = z.scale;
+          return;
+        }
+        if (dist <= 0) {
+          return;
+        }
+        const nextScale = clampScale((z.startScale * dist) / z.startPinchDist);
+        const clamped = clampOffset(
+          { x: z.offsetX, y: z.offsetY },
+          nextScale,
+          z.width,
+          z.height
+        );
+        z.scale = nextScale;
+        z.offsetX = clamped.x;
+        z.offsetY = clamped.y;
+        zoomScale.setValue(nextScale);
+        zoomTranslateX.setValue(clamped.x);
+        zoomTranslateY.setValue(clamped.y);
+        return;
+      }
+
+      const isSingleTouch =
+        touches.length === 1 ||
+        (touches.length === 0 && gestureState.numberActiveTouches === 1);
+      if (!z.isPinching && isSingleTouch && isZoomed(z.scale)) {
+        if (Math.abs(gestureState.dx) >= 10 || Math.abs(gestureState.dy) >= 10) {
+          z.isPanning = true;
+        }
+        const clamped = clampOffset(
+          {
+            x: z.startOffsetX + gestureState.dx,
+            y: z.startOffsetY + gestureState.dy,
+          },
+          z.scale,
+          z.width,
+          z.height
+        );
+        z.offsetX = clamped.x;
+        z.offsetY = clamped.y;
+        zoomTranslateX.setValue(clamped.x);
+        zoomTranslateY.setValue(clamped.y);
+      }
+    },
+    onPanResponderRelease: (_evt, gestureState) => {
+      const z = zoomStateRef.current;
+      const now = Date.now();
+      const duration = now - z.grantTime;
+      const dx = gestureState.dx;
+      const dy = gestureState.dy;
+
+      if (z.isPinching || z.isPanning) {
+        z.isPinching = false;
+        z.isPanning = false;
+        z.startPinchDist = 0;
+        z.lastTapTime = 0;
+        if (z.scale <= 1.01) {
+          resetPreviewZoom();
+        }
+        return;
+      }
+
+      const isShortTap = duration < 250 && Math.abs(dx) < 10 && Math.abs(dy) < 10;
+      if (isShortTap) {
+        if (z.lastTapTime > 0 && now - z.lastTapTime < 300) {
+          z.lastTapTime = 0;
+          const nextScale = clampScale(nextDoubleTapScale(z.scale));
+          const resetToOne = nextScale <= 1.01;
+          const finalScale = resetToOne ? 1 : nextScale;
+          const nextOffset = resetToOne
+            ? { x: 0, y: 0 }
+            : clampOffset({ x: z.offsetX, y: z.offsetY }, finalScale, z.width, z.height);
+          z.scale = finalScale;
+          z.offsetX = nextOffset.x;
+          z.offsetY = nextOffset.y;
+          Animated.parallel([
+            Animated.spring(zoomScale, {
+              toValue: finalScale,
+              useNativeDriver: true,
+            }),
+            Animated.spring(zoomTranslateX, {
+              toValue: nextOffset.x,
+              useNativeDriver: true,
+            }),
+            Animated.spring(zoomTranslateY, {
+              toValue: nextOffset.y,
+              useNativeDriver: true,
+            }),
+          ]).start();
+        } else {
+          z.lastTapTime = now;
+        }
+        return;
+      }
+
+      z.lastTapTime = 0;
+      if (!isZoomed(z.scale)) {
+        if (dx > 50) {
+          handlePrev();
+        } else if (dx < -50) {
+          handleNext();
+        }
+      }
+    },
+    onPanResponderTerminate: () => {
+      const z = zoomStateRef.current;
+      z.isPinching = false;
+      z.isPanning = false;
+      z.startPinchDist = 0;
+      z.lastTapTime = 0;
+      if (z.scale <= 1.01) {
+        resetPreviewZoom();
+      }
+    },
+  });
+
   const openPreview = async (item) => {
+    resetPreviewZoom();
     setPreviewItem(item);
     setPreviewSrc(null);
     setPreviewLoading(true);
@@ -2258,9 +2448,9 @@ const handleConnectInvite = async () => {
 
       {/* Preview Modal */}
       {previewItem && (
-          <Modal visible={true} transparent={true} animationType="fade" onRequestClose={() => setPreviewItem(null)}>
+          <Modal visible={true} transparent={true} animationType="fade" onRequestClose={closePreview}>
               <View style={styles.modalBg} {...panResponder.panHandlers}>
-                  <TouchableOpacity style={[styles.modalClose, { top: Math.max(insets.top, 16) + 12 }]} onPress={() => setPreviewItem(null)}>
+                  <TouchableOpacity style={[styles.modalClose, { top: Math.max(insets.top, 16) + 12 }]} onPress={closePreview}>
                       <Text style={styles.modalCloseText}>Cerrar</Text>
                   </TouchableOpacity>
                   
@@ -2296,8 +2486,17 @@ const handleConnectInvite = async () => {
                       
                       if (isImage) {
                           return (
-                              <View style={styles.modalImageContainer}>
+                              <View
+                                  style={styles.modalImageContainer}
+                                  onLayout={(e) => {
+                                      const { width, height } = e.nativeEvent.layout;
+                                      zoomStateRef.current.width = width;
+                                      zoomStateRef.current.height = height;
+                                  }}
+                                  {...imagePanResponder.panHandlers}
+                              >
                                   {previewSrc && (
+                                      <Animated.View style={{ width: '100%', height: '100%', transform: [{ scale: zoomScale }, { translateX: zoomTranslateX }, { translateY: zoomTranslateY }] }}>
                                       <Image 
                                           source={previewSrc} 
                                           style={styles.modalImage} 
@@ -2309,6 +2508,7 @@ const handleConnectInvite = async () => {
                                               setPreviewError("No se pudo cargar la imagen.");
                                           }}
                                       />
+                                      </Animated.View>
                                   )}
                                   {previewLoading && <ActivityIndicator size="large" color="#3b82f6" style={styles.spinner} />}
                               </View>
