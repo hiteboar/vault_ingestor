@@ -35,6 +35,7 @@ import * as uploadQueue from './uploadQueue';
 import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
 const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
+const { resumenLugar, formatRangoFechas } = require('./mapCore');
 import { AppState } from 'react-native';
 import { Linking, Share } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
@@ -226,6 +227,37 @@ function MainApp() {
   const [avisoConexion, setAvisoConexion] = useState('');
   const datosCargadosRef = useRef(false);
   const [view, setView] = useState('map'); const [tab, setTab] = useState('inicio');
+const [placeIds, setPlaceIds] = useState(null);
+const [zoneIds, setZoneIds] = useState(null);
+const [panelState, setPanelState] = useState('retraido');
+const [mapThumbs, setMapThumbs] = useState({});
+const mapThumbIdsRef = useRef(new Set());
+const mapHtmlRef = useRef(null);
+const mapWebViewRef = useRef(null);
+
+const sheetPanResponder = useRef(
+  PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dy) > 4,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderRelease: (_, gs) => {
+      if (gs.dy < -40) {
+        setPanelState((prev) =>
+          prev === 'retraido' ? 'medio' : prev === 'medio' ? 'expandido' : 'expandido'
+        );
+      } else if (gs.dy > 40) {
+        setPanelState((prev) =>
+          prev === 'expandido' ? 'medio' : prev === 'medio' ? 'retraido' : 'retraido'
+        );
+      } else if (Math.abs(gs.dy) < 5) {
+        setPanelState((prev) =>
+          prev === 'retraido' ? 'medio' : prev === 'medio' ? 'expandido' : 'retraido'
+        );
+      }
+    },
+  })
+).current;
+
   const [compressedMode, setCompressedMode] = useState(true);
   
   // Linking state
@@ -414,6 +446,80 @@ const handleConnectInvite = async () => {
 
   // Data & Role state
   const [items, setItems] = useState([]);
+
+useEffect(() => {
+  const gpsItems = (items || []).filter(
+    (it) =>
+      it &&
+      it.id != null &&
+      it.gps &&
+      typeof it.gps.lat === 'number' &&
+      Number.isFinite(it.gps.lat) &&
+      typeof it.gps.lon === 'number' &&
+      Number.isFinite(it.gps.lon) &&
+      !mapThumbIdsRef.current.has(it.id)
+  );
+  if (gpsItems.length === 0) return;
+
+  let cancelled = false;
+  const pendingIds = [];
+  gpsItems.forEach((it) => {
+    mapThumbIdsRef.current.add(it.id);
+    pendingIds.push(it.id);
+  });
+
+  Promise.all(
+    gpsItems.map((it) =>
+      Promise.resolve()
+        .then(() => api.getThumbUrl(it))
+        .then((res) => ({ id: it.id, uri: res && res.uri ? res.uri : '' }))
+        .catch(() => ({ id: it.id, uri: '' }))
+    )
+  ).then((results) => {
+    if (cancelled) {
+      pendingIds.forEach((id) => mapThumbIdsRef.current.delete(id));
+      return;
+    }
+    const updates = {};
+    let hasUpdates = false;
+    results.forEach(({ id, uri }) => {
+      if (uri) {
+        updates[id] = uri;
+        hasUpdates = true;
+      }
+    });
+    if (hasUpdates) {
+      setMapThumbs((prev) => ({ ...prev, ...updates }));
+    }
+  });
+
+  return () => {
+    cancelled = true;
+  };
+}, [items]);
+
+useEffect(() => {
+  if (view !== 'map' || !mapWebViewRef.current) return;
+  const payload = (items || [])
+    .filter(
+      (it) =>
+        it &&
+        it.gps &&
+        typeof it.gps.lat === 'number' &&
+        Number.isFinite(it.gps.lat) &&
+        typeof it.gps.lon === 'number' &&
+        Number.isFinite(it.gps.lon)
+    )
+    .map((it) => ({
+      id: it.id,
+      lat: it.gps.lat,
+      lon: it.gps.lon,
+      thumb: mapThumbs[it.id] || '',
+    }));
+  const js = `window.mapData=${JSON.stringify(payload).replace(/</g, '\\u003c')};if(typeof initMap==='function'){initMap();}true;`;
+  mapWebViewRef.current.injectJavaScript(js);
+}, [view, items, mapThumbs]);
+
   const [status, setStatus] = useState(null);
   const [role, setRole] = useState('standard');
   const [currentFolder, setCurrentFolder] = useState('root');
@@ -2056,7 +2162,7 @@ const handleConnectInvite = async () => {
       {/* Folder Selector & Management */}
       {view === 'gallery' && (
         <View style={styles.folderSelectorContainer}>
-            <View style={styles.folderSelector}>
+            {tab === 'carpetas' && (<View style={styles.folderSelector}>
                 <FlatList 
                     horizontal
                     showsHorizontalScrollIndicator={false}
@@ -2097,10 +2203,10 @@ const handleConnectInvite = async () => {
                 <TouchableOpacity style={styles.addFolderBtn} onPress={() => setNewFolderModal(true)}>
                     <MaterialCommunityIcons name="plus" size={24} color="#fff" />
                 </TouchableOpacity>
-            </View>
+            </View>)}
 
             {/* Timeline Filters (Year/Month) */}
-            {currentFolder === 'root' && (
+            {tab === 'recuerdos' && currentFolder === 'root' && (
                 <View style={[styles.filterBar, { justifyContent: 'space-between' }]}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
                         <Text style={styles.filterLabel}>Filter:</Text>
@@ -2129,7 +2235,7 @@ const handleConnectInvite = async () => {
             )}
 
             {/* Folder Actions (Delete & Sort) */}
-            {currentFolder !== 'root' && (
+            {tab === 'carpetas' && currentFolder !== 'root' && (
                 <View style={styles.folderActions}>
                     <View style={{flexDirection: 'row', alignItems: 'center', zIndex: 50}}>
                         <Text style={styles.folderPathText}>Managing: {currentFolder}</Text>
@@ -2310,24 +2416,191 @@ const handleConnectInvite = async () => {
                 </View>
             )}
         </View>
-      ) : view === 'map' ? (
-        <View style={{ flex: 1, backgroundColor: '#002e1a' }}>
-            <WebView
-                originWhitelist={['*']}
-                source={{ html: getMapHtml() }}
-                style={{ flex: 1, backgroundColor: 'transparent' }}
-                injectedJavaScript={`window.mapData = ${JSON.stringify(items.filter(i => i.gps))}; initMap();`}
-                javaScriptEnabled={true}
-                onMessage={(event) => {
-                    const data = JSON.parse(event.nativeEvent.data);
-                    if (data.action === 'openPreview' && data.id) {
-                        const itemToPreview = items.find(i => i.id === data.id);
-                        if (itemToPreview) openPreview(itemToPreview);
-                    }
-                }}
-            />
-        </View>
-      ) : (
+      ) : view === 'map' ? (() => {
+  if (!mapHtmlRef.current) {
+    mapHtmlRef.current = { html: getMapHtml() };
+  }
+
+  const gpsItems = (items || []).filter(
+    (it) =>
+      it &&
+      it.gps &&
+      typeof it.gps.lat === 'number' &&
+      Number.isFinite(it.gps.lat) &&
+      typeof it.gps.lon === 'number' &&
+      Number.isFinite(it.gps.lon)
+  );
+
+  const mapData = gpsItems.map((it) => ({
+    id: it.id,
+    lat: it.gps.lat,
+    lon: it.gps.lon,
+    thumb: mapThumbs[it.id] || '',
+  }));
+
+  const mapInjectedJs = `window.mapData=${JSON.stringify(mapData).replace(/</g, '\\u003c')};if(typeof initMap==='function'){initMap();}true;`;
+
+  const activeIds = placeIds !== null ? placeIds : zoneIds;
+  const activeIdSet = activeIds !== null ? new Set(activeIds) : null;
+  const filteredPanelItems = activeIdSet
+    ? gpsItems.filter((it) => activeIdSet.has(it.id))
+    : gpsItems;
+  const panelItems = [...filteredPanelItems].sort((a, b) =>
+    String((b && b.timestamp) || '').localeCompare(String((a && a.timestamp) || ''))
+  );
+
+  const resumen = resumenLugar(panelItems);
+  const rangoFechas = formatRangoFechas(resumen.desde, resumen.hasta);
+  const sheetHeight =
+    panelState === 'expandido' ? '62%' : panelState === 'medio' ? 190 : 36;
+
+  const dayGroups = [];
+  if (panelState === 'expandido') {
+    const dayIndex = {};
+    panelItems.forEach((it) => {
+      const day =
+        typeof it.timestamp === 'string' && it.timestamp.length >= 10
+          ? it.timestamp.slice(0, 10)
+          : 'Sin fecha';
+      if (dayIndex[day] === undefined) {
+        dayIndex[day] = dayGroups.length;
+        dayGroups.push({ day, items: [] });
+      }
+      dayGroups[dayIndex[day]].items.push(it);
+    });
+  }
+
+  const handleMapMessage = (event) => {
+    try {
+      const msg = JSON.parse(event.nativeEvent.data);
+      if (!msg || !msg.type) return;
+      if (msg.type === 'place') {
+        const ids = Array.isArray(msg.ids) ? msg.ids : [];
+        setPlaceIds(ids);
+        setZoneIds(null);
+        setPanelState('medio');
+      } else if (msg.type === 'zone') {
+        if (!placeIds) {
+          const ids = Array.isArray(msg.ids) ? msg.ids : [];
+          setZoneIds(ids);
+        }
+      }
+    } catch (_) {}
+  };
+
+  const handleClosePlace = () => {
+    setPlaceIds(null);
+    if (mapWebViewRef.current) {
+      mapWebViewRef.current.injectJavaScript(
+        'if(typeof emitZone==="function"){emitZone();}true;'
+      );
+    }
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#002e1a' }}>
+      <WebView
+        ref={mapWebViewRef}
+        source={mapHtmlRef.current}
+        injectedJavaScript={mapInjectedJs}
+        onMessage={handleMapMessage}
+        javaScriptEnabled={true}
+        originWhitelist={['*']}
+        style={{ flex: 1, backgroundColor: '#002e1a' }}
+      />
+
+      <View
+        style={[
+          styles.placeSheet,
+          { bottom: Math.max(insets.bottom, 8) + 84, height: sheetHeight },
+        ]}
+      >
+        {panelState === 'retraido' ? (
+          <View style={styles.sheetHandleArea} {...sheetPanResponder.panHandlers}>
+            <View style={styles.sheetHandle} />
+          </View>
+        ) : (
+          <View style={{ flex: 1 }}>
+            <View style={styles.sheetHeaderRow}>
+              <View style={styles.sheetHeaderTouch} {...sheetPanResponder.panHandlers}>
+                <View style={styles.sheetHandle} />
+                <View style={styles.sheetHeaderTextWrap}>
+                  <Text style={styles.sheetTitle} numberOfLines={1}>
+                    {resumen.nombre || (placeIds !== null ? 'Lugar' : 'En esta zona')}
+                  </Text>
+                  <Text style={styles.sheetSubtitle} numberOfLines={1}>
+                    {`${resumen.count} ${resumen.count === 1 ? 'elemento' : 'elementos'}${rangoFechas ? ` · ${rangoFechas}` : ''}`}
+                  </Text>
+                </View>
+              </View>
+              {placeIds !== null && (
+                <TouchableOpacity
+                  style={styles.sheetCloseBtn}
+                  onPress={handleClosePlace}
+                  activeOpacity={0.7}
+                >
+                  <MaterialCommunityIcons name="close" size={18} color="#fff" />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {panelState === 'medio' ? (
+              panelItems.length === 0 ? (
+                <Text style={styles.sheetEmpty}>Sin elementos en esta zona</Text>
+              ) : (
+                <FlatList
+                  horizontal
+                  data={panelItems.slice(0, 20)}
+                  keyExtractor={(item) => String(item.id)}
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.sheetStripContent}
+                  renderItem={({ item }) => (
+                    <View style={styles.sheetStripItem}>
+                      <Thumbnail
+                        item={item}
+                        onPress={() => openPreview(item)}
+                        customWidth={64}
+                      />
+                    </View>
+                  )}
+                />
+              )
+            ) : (
+              <ScrollView
+                style={styles.sheetGridScroll}
+                contentContainerStyle={styles.sheetGridContent}
+                showsVerticalScrollIndicator={false}
+              >
+                {dayGroups.length === 0 ? (
+                  <Text style={styles.sheetEmpty}>Sin elementos en esta zona</Text>
+                ) : (
+                  dayGroups.map((group) => (
+                    <View key={group.day} style={styles.sheetDayBlock}>
+                      <Text style={styles.sheetDayLabel}>{group.day}</Text>
+                      <View style={styles.sheetDayGrid}>
+                        {group.items.map((item) => (
+                          <View key={String(item.id)} style={styles.sheetGridItem}>
+                            <Thumbnail
+                              item={item}
+                              onPress={() => openPreview(item)}
+                              customWidth={90}
+                            />
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  ))
+                )}
+              </ScrollView>
+            )}
+          </View>
+        )}
+      </View>
+
+    </View>
+  );
+})()
+      : (
         <View style={styles.statsContainer}>
           {role === 'admin' && (<View style={styles.statCard}><Text style={styles.statLabel}>Familia</Text><TouchableOpacity style={styles.button} onPress={openInviteConfig}><Text style={styles.buttonText}>Invitar usuario</Text></TouchableOpacity><TouchableOpacity style={[styles.button,{marginTop:10}]} onPress={openDevices}><Text style={styles.buttonText}>Dispositivos</Text></TouchableOpacity></View>)}
                     <View style={styles.statCard}>
@@ -2637,6 +2910,7 @@ const handleConnectInvite = async () => {
     onPress={() => {
       setTab('carpetas');
       setView('gallery');
+      if (currentFolder === 'root' && privateFolder) setCurrentFolder(privateFolder);
       setUploadMenuVisible(false);
     }}
   >
@@ -2683,6 +2957,8 @@ const handleConnectInvite = async () => {
     onPress={() => {
       setTab('recuerdos');
       setView('gallery');
+      setCurrentFolder('root');
+      setCompressedMode(true);
       setUploadMenuVisible(false);
     }}
   >
@@ -3458,65 +3734,588 @@ const handleConnectInvite = async () => {
   );
 }
 
-const getMapHtml = () => `
-<!DOCTYPE html>
+function getMapHtml() {
+  return `<!DOCTYPE html>
 <html>
 <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
-    <style>
-        body { padding: 0; margin: 0; background-color: #002e1a; }
-        #map { height: 100vh; width: 100vw; }
-        .leaflet-container { background: #002e1a; }
-    </style>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #002e1a; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+  #map { position: relative; width: 100%; height: 100%; overflow: hidden; touch-action: none; user-select: none; background: #002e1a; }
+  #stage { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; }
+  #tiles, #markers { position: absolute; inset: 0; }
+  .tile { position: absolute; width: 256px; height: 256px; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+  .pin {
+    position: absolute;
+    width: 48px;
+    height: 48px;
+    margin-left: -24px;
+    margin-top: -54px;
+    border-radius: 12px;
+    border: 2.5px solid #d4af37;
+    background: #004d2b;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+    cursor: pointer;
+    overflow: visible;
+  }
+  .pin-inner {
+    width: 100%;
+    height: 100%;
+    border-radius: 9px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #004d2b;
+  }
+  .pin-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    pointer-events: none;
+  }
+  .pin-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #d4af37;
+  }
+  .pin-tip {
+    position: absolute;
+    left: 50%;
+    bottom: -8px;
+    margin-left: -6px;
+    width: 0;
+    height: 0;
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-top: 8px solid #d4af37;
+  }
+  .pin-count {
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 5px;
+    border-radius: 11px;
+    background: #d4af37;
+    color: #002e1a;
+    border: 1.5px solid #002e1a;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 19px;
+    text-align: center;
+    pointer-events: none;
+  }
+  #controls {
+    position: absolute;
+    top: 52px;
+    right: 12px;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .zbtn {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    border: 1.5px solid #d4af37;
+    background: #002e1a;
+    color: #fff;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 36px;
+    text-align: center;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+  }
+  .zbtn:active { background: #004d2b; }
+</style>
 </head>
 <body>
-    <div id="map"></div>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-    <script>
-        var map;
-        var markers;
-        
-        function initMap() {
-            map = L.map('map').setView([0, 0], 2);
-            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-                attribution: '&copy; CARTO',
-                subdomains: 'abcd',
-                maxZoom: 20
-            }).addTo(map);
-            
-            markers = L.markerClusterGroup({
-                showCoverageOnHover: false,
-                maxClusterRadius: 50
-            });
-            
-            if (window.mapData && window.mapData.length > 0) {
-                var bounds = L.latLngBounds();
-                window.mapData.forEach(function(item) {
-                    if (item.gps && item.gps.lat != null && item.gps.lon != null) {
-                        var latlng = [item.gps.lat, item.gps.lon];
-                        bounds.extend(latlng);
-                        
-                        var marker = L.marker(latlng);
-                        marker.on('click', function() {
-                            window.ReactNativeWebView.postMessage(JSON.stringify({ action: 'openPreview', id: item.id }));
-                        });
-                        markers.addLayer(marker);
-                    }
-                });
-                map.addLayer(markers);
-                if (bounds.isValid()) {
-                    map.fitBounds(bounds, { padding: [20, 20], maxZoom: 15 });
-                }
-            }
+<div id="map">
+  <div id="stage">
+    <div id="tiles"></div>
+    <div id="markers"></div>
+  </div>
+  <div id="controls">
+    <button id="btn-plus" class="zbtn" type="button">+</button>
+    <button id="btn-minus" class="zbtn" type="button">-</button>
+  </div>
+</div>
+<script>
+(function() {
+  var MIN_ZOOM = 2;
+  var MAX_ZOOM = 18;
+  var TILE_SIZE = 256;
+  var CELL_SIZE = 72;
+  var SUBS = ['a', 'b', 'c', 'd'];
+
+  var mapEl = document.getElementById('map');
+  var stageEl = document.getElementById('stage');
+  var tilesEl = document.getElementById('tiles');
+  var markersEl = document.getElementById('markers');
+  var controlsEl = document.getElementById('controls');
+  var btnPlus = document.getElementById('btn-plus');
+  var btnMinus = document.getElementById('btn-minus');
+
+  var zoom = 3;
+  var centerX = 0;
+  var centerY = 0;
+  var tileCache = {};
+  var initialized = false;
+  var hasFitted = false;
+
+  var pointers = {};
+  var pointerOrder = [];
+  var isDragging = false;
+  var dragMoved = false;
+  var lastPanX = 0;
+  var lastPanY = 0;
+
+  var isPinching = false;
+  var pinchStartDist = 1;
+  var pinchStartMidX = 0;
+  var pinchStartMidY = 0;
+  var pinchStartZoom = 3;
+  var pinchStartCenterX = 0;
+  var pinchStartCenterY = 0;
+  var pinchScale = 1;
+  var pinchCurMidX = 0;
+  var pinchCurMidY = 0;
+  var gestureActive = false;
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  function worldSize(z) {
+    return TILE_SIZE * Math.pow(2, z);
+  }
+
+  function wrapX(x, z) {
+    var ws = worldSize(z);
+    return ((x % ws) + ws) % ws;
+  }
+
+  function clampY(y, z) {
+    var ws = worldSize(z);
+    return clamp(y, 0, ws);
+  }
+
+  function latLonToWorld(lat, lon, z) {
+    var cLat = clamp(lat, -85.05112878, 85.05112878);
+    var sin = Math.sin((cLat * Math.PI) / 180);
+    var ws = worldSize(z);
+    var x = ((lon + 180) / 360) * ws;
+    var y = (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * ws;
+    return { x: x, y: y };
+  }
+
+  function getViewport() {
+    return {
+      w: mapEl.clientWidth || window.innerWidth || 360,
+      h: mapEl.clientHeight || window.innerHeight || 640
+    };
+  }
+
+  function postMsg(obj) {
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(JSON.stringify(obj));
+    }
+  }
+
+  function getData() {
+    return Array.isArray(window.mapData) ? window.mapData : [];
+  }
+
+  function fitBounds() {
+    var data = getData();
+    var vp = getViewport();
+    if (data.length === 0) {
+      zoom = 3;
+      var def = latLonToWorld(40.4168, -3.7038, zoom);
+      centerX = def.x;
+      centerY = def.y;
+      return;
+    }
+    if (data.length === 1) {
+      zoom = 13;
+      var one = latLonToWorld(data[0].lat, data[0].lon, zoom);
+      centerX = wrapX(one.x, zoom);
+      centerY = clampY(one.y, zoom);
+      hasFitted = true;
+      return;
+    }
+    var minLat = Infinity, maxLat = -Infinity;
+    var minLon = Infinity, maxLon = -Infinity;
+    for (var i = 0; i < data.length; i++) {
+      var d = data[i];
+      if (d.lat < minLat) minLat = d.lat;
+      if (d.lat > maxLat) maxLat = d.lat;
+      if (d.lon < minLon) minLon = d.lon;
+      if (d.lon > maxLon) maxLon = d.lon;
+    }
+    var padW = Math.max(vp.w - 80, 120);
+    var padH = Math.max(vp.h - 180, 120);
+    var bestZ = MIN_ZOOM;
+    var maxFitZ = 15;
+    for (var z = maxFitZ; z >= MIN_ZOOM; z--) {
+      var tl = latLonToWorld(maxLat, minLon, z);
+      var br = latLonToWorld(minLat, maxLon, z);
+      if (Math.abs(br.x - tl.x) <= padW && Math.abs(br.y - tl.y) <= padH) {
+        bestZ = z;
+        break;
+      }
+    }
+    zoom = bestZ;
+    var pTL = latLonToWorld(maxLat, minLon, zoom);
+    var pBR = latLonToWorld(minLat, maxLon, zoom);
+    centerX = wrapX((pTL.x + pBR.x) / 2, zoom);
+    centerY = clampY((pTL.y + pBR.y) / 2, zoom);
+    hasFitted = true;
+  }
+
+  function renderTiles(vp) {
+    var left = centerX - vp.w / 2;
+    var top = centerY - vp.h / 2;
+    var minTx = Math.floor(left / TILE_SIZE);
+    var maxTx = Math.floor((left + vp.w) / TILE_SIZE);
+    var minTy = Math.floor(top / TILE_SIZE);
+    var maxTy = Math.floor((top + vp.h) / TILE_SIZE);
+    var maxTile = Math.pow(2, zoom);
+    var needed = {};
+
+    for (var ty = minTy; ty <= maxTy; ty++) {
+      if (ty < 0 || ty >= maxTile) continue;
+      for (var tx = minTx; tx <= maxTx; tx++) {
+        var wtx = ((tx % maxTile) + maxTile) % maxTile;
+        var key = zoom + '/' + tx + '/' + ty;
+        needed[key] = true;
+        var img = tileCache[key];
+        if (!img) {
+          img = document.createElement('img');
+          img.className = 'tile';
+          img.decoding = 'async';
+          var sub = SUBS[Math.abs(wtx + ty) % SUBS.length];
+          img.src = 'https://' + sub + '.basemaps.cartocdn.com/dark_all/' + zoom + '/' + wtx + '/' + ty + '.png';
+          tileCache[key] = img;
+          tilesEl.appendChild(img);
         }
-    </script>
+        img.style.left = Math.round(tx * TILE_SIZE - left) + 'px';
+        img.style.top = Math.round(ty * TILE_SIZE - top) + 'px';
+      }
+    }
+
+    var keys = Object.keys(tileCache);
+    for (var k = 0; k < keys.length; k++) {
+      var tk = keys[k];
+      if (!needed[tk]) {
+        if (tileCache[tk].parentNode) {
+          tileCache[tk].parentNode.removeChild(tileCache[tk]);
+        }
+        delete tileCache[tk];
+      }
+    }
+  }
+
+  function renderClusters(vp) {
+    var data = getData();
+    var left = centerX - vp.w / 2;
+    var top = centerY - vp.h / 2;
+    var ws = worldSize(zoom);
+    var cells = {};
+    var cellKeys = [];
+
+    for (var i = 0; i < data.length; i++) {
+      var d = data[i];
+      var p = latLonToWorld(d.lat, d.lon, zoom);
+      var sx = p.x - left;
+      if (sx < -ws / 2) sx += ws;
+      if (sx > ws / 2) sx -= ws;
+      var sy = p.y - top;
+      if (sx < -CELL_SIZE || sx > vp.w + CELL_SIZE || sy < -CELL_SIZE || sy > vp.h + CELL_SIZE) {
+        continue;
+      }
+      var gx = Math.floor(sx / CELL_SIZE);
+      var gy = Math.floor(sy / CELL_SIZE);
+      var ck = gx + ':' + gy;
+      var cl = cells[ck];
+      if (!cl) {
+        cl = { sumX: 0, sumY: 0, count: 0, ids: [], thumb: '' };
+        cells[ck] = cl;
+        cellKeys.push(ck);
+      }
+      cl.sumX += sx;
+      cl.sumY += sy;
+      cl.count += 1;
+      cl.ids.push(d.id);
+      if (!cl.thumb && d.thumb) {
+        cl.thumb = d.thumb;
+      }
+    }
+
+    markersEl.innerHTML = '';
+    var frag = document.createDocumentFragment();
+    for (var j = 0; j < cellKeys.length; j++) {
+      var c = cells[cellKeys[j]];
+      var pin = document.createElement('div');
+      pin.className = 'pin';
+      pin.style.left = Math.round(c.sumX / c.count) + 'px';
+      pin.style.top = Math.round(c.sumY / c.count) + 'px';
+
+      var inner = document.createElement('div');
+      inner.className = 'pin-inner';
+      if (c.thumb) {
+        var im = document.createElement('img');
+        im.className = 'pin-img';
+        im.src = c.thumb;
+        im.onerror = function() {
+          this.style.display = 'none';
+        };
+        inner.appendChild(im);
+      } else {
+        var dot = document.createElement('div');
+        dot.className = 'pin-dot';
+        inner.appendChild(dot);
+      }
+      pin.appendChild(inner);
+
+      var tip = document.createElement('div');
+      tip.className = 'pin-tip';
+      pin.appendChild(tip);
+
+      var badge = document.createElement('div');
+      badge.className = 'pin-count';
+      badge.textContent = String(c.count);
+      pin.appendChild(badge);
+
+      (function(ids) {
+        pin.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          if (dragMoved) return;
+          postMsg({ type: 'place', ids: ids });
+        });
+      })(c.ids);
+
+      frag.appendChild(pin);
+    }
+    markersEl.appendChild(frag);
+  }
+
+  function render() {
+    var vp = getViewport();
+    renderTiles(vp);
+    renderClusters(vp);
+  }
+
+  function emitZone() {
+    var data = getData();
+    var vp = getViewport();
+    var left = centerX - vp.w / 2;
+    var top = centerY - vp.h / 2;
+    var ws = worldSize(zoom);
+    var visibleIds = [];
+    for (var i = 0; i < data.length; i++) {
+      var d = data[i];
+      var p = latLonToWorld(d.lat, d.lon, zoom);
+      var sx = p.x - left;
+      if (sx < -ws / 2) sx += ws;
+      if (sx > ws / 2) sx -= ws;
+      var sy = p.y - top;
+      if (sx >= 0 && sx <= vp.w && sy >= 0 && sy <= vp.h) {
+        visibleIds.push(d.id);
+      }
+    }
+    postMsg({ type: 'zone', ids: visibleIds });
+  }
+
+  function zoomBy(delta) {
+    var nextZoom = clamp(zoom + delta, MIN_ZOOM, MAX_ZOOM);
+    if (nextZoom === zoom) return;
+    var factor = Math.pow(2, nextZoom - zoom);
+    centerX = wrapX(centerX * factor, nextZoom);
+    centerY = clampY(centerY * factor, nextZoom);
+    zoom = nextZoom;
+    render();
+    emitZone();
+  }
+
+  function getTwoPointers() {
+    var p1 = pointers[pointerOrder[0]];
+    var p2 = pointers[pointerOrder[1]];
+    var dx = p2.x - p1.x;
+    var dy = p2.y - p1.y;
+    return {
+      dist: Math.max(Math.sqrt(dx * dx + dy * dy), 1),
+      midX: (p1.x + p2.x) / 2,
+      midY: (p1.y + p2.y) / 2
+    };
+  }
+
+  function beginPinch() {
+    var g = getTwoPointers();
+    isPinching = true;
+    isDragging = false;
+    dragMoved = true;
+    gestureActive = true;
+    pinchStartDist = g.dist;
+    pinchStartMidX = g.midX;
+    pinchStartMidY = g.midY;
+    pinchCurMidX = g.midX;
+    pinchCurMidY = g.midY;
+    pinchStartZoom = zoom;
+    pinchStartCenterX = centerX;
+    pinchStartCenterY = centerY;
+    pinchScale = 1;
+  }
+
+  function commitPinch() {
+    if (!isPinching) return;
+    var vp = getViewport();
+    var origScreenX = (vp.w / 2 - pinchCurMidX) / pinchScale + pinchStartMidX;
+    var origScreenY = (vp.h / 2 - pinchCurMidY) / pinchScale + pinchStartMidY;
+    var worldX = pinchStartCenterX + (origScreenX - vp.w / 2);
+    var worldY = pinchStartCenterY + (origScreenY - vp.h / 2);
+    var targetZoom = clamp(
+      Math.round(pinchStartZoom + Math.log(pinchScale) / Math.LN2),
+      MIN_ZOOM,
+      MAX_ZOOM
+    );
+    var factor = Math.pow(2, targetZoom - pinchStartZoom);
+    zoom = targetZoom;
+    centerX = wrapX(worldX * factor, zoom);
+    centerY = clampY(worldY * factor, zoom);
+    isPinching = false;
+    stageEl.style.transform = '';
+    render();
+  }
+
+  function bindEvents() {
+    controlsEl.addEventListener('pointerdown', function(e) {
+      e.stopPropagation();
+    });
+    btnPlus.addEventListener('click', function(e) {
+      e.stopPropagation();
+      zoomBy(1);
+    });
+    btnMinus.addEventListener('click', function(e) {
+      e.stopPropagation();
+      zoomBy(-1);
+    });
+
+    mapEl.addEventListener('pointerdown', function(e) {
+      if (e.target && e.target.closest && e.target.closest('#controls')) return;
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (pointerOrder.indexOf(e.pointerId) === -1) {
+        pointerOrder.push(e.pointerId);
+      }
+      if (pointerOrder.length === 1) {
+        isDragging = true;
+        dragMoved = false;
+        gestureActive = false;
+        lastPanX = e.clientX;
+        lastPanY = e.clientY;
+      } else if (pointerOrder.length === 2) {
+        beginPinch();
+      }
+    });
+
+    window.addEventListener('pointermove', function(e) {
+      if (!pointers[e.pointerId]) return;
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (isPinching && pointerOrder.length >= 2) {
+        var g = getTwoPointers();
+        var rawScale = g.dist / pinchStartDist;
+        var minScale = Math.pow(2, MIN_ZOOM - pinchStartZoom - 0.3);
+        var maxScale = Math.pow(2, MAX_ZOOM - pinchStartZoom + 0.3);
+        pinchScale = clamp(rawScale, minScale, maxScale);
+        pinchCurMidX = g.midX;
+        pinchCurMidY = g.midY;
+        var tx = pinchCurMidX - pinchStartMidX * pinchScale;
+        var ty = pinchCurMidY - pinchStartMidY * pinchScale;
+        stageEl.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + pinchScale + ')';
+      } else if (isDragging && pointerOrder.length === 1) {
+        var dx = e.clientX - lastPanX;
+        var dy = e.clientY - lastPanY;
+        if (!dragMoved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+          dragMoved = true;
+          gestureActive = true;
+        }
+        if (dragMoved) {
+          centerX = wrapX(centerX - dx, zoom);
+          centerY = clampY(centerY - dy, zoom);
+          lastPanX = e.clientX;
+          lastPanY = e.clientY;
+          render();
+        }
+      }
+    });
+
+    function onPointerEnd(e) {
+      if (!pointers[e.pointerId]) return;
+      delete pointers[e.pointerId];
+      var idx = pointerOrder.indexOf(e.pointerId);
+      if (idx !== -1) pointerOrder.splice(idx, 1);
+
+      if (isPinching && pointerOrder.length < 2) {
+        commitPinch();
+        if (pointerOrder.length === 1) {
+          var rem = pointers[pointerOrder[0]];
+          isDragging = true;
+          lastPanX = rem.x;
+          lastPanY = rem.y;
+        }
+      }
+
+      if (pointerOrder.length === 0) {
+        isDragging = false;
+        if (gestureActive) {
+          gestureActive = false;
+          emitZone();
+        }
+        setTimeout(function() {
+          dragMoved = false;
+        }, 50);
+      }
+    }
+
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
+    window.addEventListener('resize', function() {
+      render();
+    });
+  }
+
+  window.emitZone = emitZone;
+
+  window.initMap = function() {
+    if (!initialized) {
+      initialized = true;
+      bindEvents();
+      fitBounds();
+      render();
+      emitZone();
+      return;
+    }
+    if (!hasFitted && getData().length > 0) {
+      fitBounds();
+      render();
+      emitZone();
+      return;
+    }
+    render();
+  };
+})();
+</script>
 </body>
-</html>
-`;
+</html>`;
+}
 
 export function tieneGpsValido(item) {
     const g = item?.gps;
@@ -3802,7 +4601,107 @@ const styles = StyleSheet.create({
   versionBadge: { backgroundColor: '#1e3a8a', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12, borderWidth: 1, borderColor: '#38bdf8' },
   versionBadgeText: { color: '#38bdf8', fontSize: 11, fontWeight: 'bold' },
 
-bottomNav: {
+  placeSheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    backgroundColor: '#002e1a',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderTopWidth: 1,
+    borderColor: '#d4af37',
+    overflow: 'hidden',
+    zIndex: 20,
+    elevation: 8,
+  },
+  sheetHandleArea: {
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#d4af37',
+    alignSelf: 'center',
+  },
+  sheetHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#004d2b',
+  },
+  sheetHeaderTouch: {
+    flex: 1,
+    paddingTop: 8,
+  },
+  sheetHeaderTextWrap: {
+    marginTop: 6,
+  },
+  sheetTitle: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  sheetSubtitle: {
+    color: '#a7c4b5',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  sheetCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#004d2b',
+    borderWidth: 1,
+    borderColor: '#d4af37',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 10,
+  },
+  sheetStripContent: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  sheetStripItem: {
+    marginRight: 8,
+  },
+  sheetGridScroll: {
+    flex: 1,
+  },
+  sheetGridContent: {
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: 16,
+  },
+  sheetDayBlock: {
+    marginBottom: 12,
+  },
+  sheetDayLabel: {
+    color: '#d4af37',
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  sheetDayGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  sheetGridItem: {
+    marginRight: 8,
+    marginBottom: 8,
+  },
+  sheetEmpty: {
+    color: '#a7c4b5',
+    fontSize: 13,
+    textAlign: 'center',
+    paddingVertical: 20,
+  },
+  bottomNav: {
   position: 'absolute',
   left: 0,
   right: 0,
