@@ -36,6 +36,7 @@ from core.media_metadata import (
     update_physical_gps,
 )
 from api.metadata_manager import MetadataManager as _MetadataManagerBase
+from api.mapa_clusters import agrupar_clusters, deducir_viajes, gps_valido, lugares_frecuentes
 
 app = FastAPI(title="Vault API & Dashboard")
 
@@ -842,6 +843,221 @@ async def get_items(
     }
 
     return JSONResponse(content=page_items, headers=headers)
+
+_map_places_lock = threading.Lock()  # protege lectura/escritura de nombres de lugares (tarea 96)
+
+
+class PlaceNameRequest(BaseModel):
+    """Petición para nombrar o borrar el nombre de un lugar frecuente (tarea 96)."""
+    nombre: str
+
+
+def _items_mapa_visibles(
+    device: dict,
+    carpeta: Optional[str] = None,
+    persona: Optional[str] = None,
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
+) -> list:
+    """Devuelve copias de los ítems con GPS válido visibles para el dispositivo (tarea 96)."""
+    role = device.get("role")
+    if persona and role != "admin" and persona != device.get("user_id"):
+        return []
+
+    metadata_cache.refresh_if_changed()
+    items_dict = getattr(metadata_cache, "_cache", {})
+    allowed_folders = device.get("allowed_folders", [])
+
+    visibles = []
+    for item in items_dict.values():
+        if not isinstance(item, dict):
+            continue
+
+        saved_path_str = item.get("saved_path")
+        if not saved_path_str:
+            continue
+        saved_path = Path(saved_path_str)
+        if not saved_path.exists():
+            continue
+
+        folder_name = _carpeta_item(item, saved_path)
+        if role != "admin" and folder_name not in allowed_folders and "*" not in allowed_folders:
+            continue
+        if carpeta and folder_name != carpeta:
+            continue
+        if persona and item.get("owner") != persona:
+            continue
+
+        ts = item.get("timestamp") or item.get("received_at") or ""
+        if desde and ts < desde:
+            continue
+        if hasta and ts >= hasta:
+            continue
+
+        if not gps_valido(item.get("gps")):
+            continue
+
+        copia = dict(item)
+        if not copia.get("id"):
+            copia["id"] = hashlib.md5(saved_path_str.encode()).hexdigest()
+        copia["context"] = folder_name
+        visibles.append(copia)
+
+    return visibles
+
+
+def _ruta_nombres_lugares() -> Path:
+    """Ruta dinámica al fichero de nombres de lugares frecuentes (tarea 96)."""
+    return Path(SAFE_STORAGE_DIR) / "map_places.json"
+
+
+def _nombres_lugares(owner: str) -> dict:
+    """Carga el mapa {place_id: nombre} del propietario de forma tolerante a fallos (tarea 96)."""
+    ruta = _ruta_nombres_lugares()
+    if not ruta.exists():
+        return {}
+    try:
+        with open(ruta, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return {}
+        owner_map = data.get(owner)
+        if not isinstance(owner_map, dict):
+            return {}
+        return {k: v for k, v in owner_map.items() if isinstance(k, str) and isinstance(v, str)}
+    except Exception:
+        return {}
+
+
+def _guardar_nombre_lugar(owner: str, place_id: str, nombre: str) -> None:
+    """Guarda o elimina de forma atómica el nombre de un lugar para el propietario (tarea 96)."""
+    with _map_places_lock:
+        ruta = _ruta_nombres_lugares()
+        data = {}
+        if ruta.exists():
+            try:
+                with open(ruta, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:
+                data = {}
+
+        owner_map = data.get(owner)
+        owner_map = dict(owner_map) if isinstance(owner_map, dict) else {}
+
+        if nombre:
+            owner_map[place_id] = nombre
+            data[owner] = owner_map
+        else:
+            owner_map.pop(place_id, None)
+            if owner_map:
+                data[owner] = owner_map
+            else:
+                data.pop(owner, None)
+
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = ruta.with_suffix(ruta.suffix + ".tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, ruta)
+
+
+@app.get("/api/map/clusters")
+async def get_map_clusters(
+    zoom: int = Query(10, ge=0, le=18),
+    carpeta: Optional[str] = Query(None),
+    persona: Optional[str] = Query(None),
+    desde: Optional[str] = Query(None),
+    hasta: Optional[str] = Query(None),
+    bbox: Optional[str] = Query(None),
+    x_device_token: Optional[str] = Header(None),
+):
+    """Devuelve clusters espaciales de ítems geolocalizados filtrados (tarea 96)."""
+    device = _require_device(x_device_token)
+
+    bounds = None
+    if bbox is not None:
+        parts = bbox.split(",")
+        if len(parts) != 4:
+            raise HTTPException(status_code=400, detail="bbox no válido")
+        try:
+            min_lon, min_lat, max_lon, max_lat = (float(p.strip()) for p in parts)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="bbox no válido")
+        if any(v != v or abs(v) == float("inf") for v in (min_lon, min_lat, max_lon, max_lat)):
+            raise HTTPException(status_code=400, detail="bbox no válido")
+        if min_lon > max_lon or min_lat > max_lat:
+            raise HTTPException(status_code=400, detail="bbox no válido")
+        bounds = (min_lon, min_lat, max_lon, max_lat)
+
+    items = _items_mapa_visibles(device, carpeta=carpeta, persona=persona, desde=desde, hasta=hasta)
+    if bounds is not None:
+        min_lon, min_lat, max_lon, max_lat = bounds
+        items = [
+            it for it in items
+            if min_lon <= float(it["gps"]["lon"]) <= max_lon
+            and min_lat <= float(it["gps"]["lat"]) <= max_lat
+        ]
+
+    clusters = agrupar_clusters(items, zoom)
+    return {
+        "zoom": zoom,
+        "total_items": len(items),
+        "total_clusters": len(clusters),
+        "clusters": clusters,
+    }
+
+
+@app.get("/api/map/places")
+async def get_map_places(
+    min_items: int = Query(5, ge=1, le=1000),
+    carpeta: Optional[str] = Query(None),
+    persona: Optional[str] = Query(None),
+    desde: Optional[str] = Query(None),
+    hasta: Optional[str] = Query(None),
+    x_device_token: Optional[str] = Header(None),
+):
+    """Lista los lugares frecuentes con los nombres guardados del propietario (tarea 96)."""
+    device = _require_device(x_device_token)
+    owner = _owner_de(device) or str(device.get("id") or "anon")
+    items = _items_mapa_visibles(device, carpeta=carpeta, persona=persona, desde=desde, hasta=hasta)
+    return {"places": lugares_frecuentes(items, _nombres_lugares(owner), min_items=min_items)}
+
+
+@app.put("/api/map/places/{place_id}")
+async def update_map_place_name(
+    place_id: str,
+    body: PlaceNameRequest,
+    x_device_token: Optional[str] = Header(None),
+):
+    """Asigna o elimina el nombre personalizado de un lugar frecuente (tarea 96)."""
+    device = _require_device(x_device_token)
+    if not re.fullmatch(r"lugar_-?\d+_-?\d+", place_id):
+        raise HTTPException(status_code=400, detail="place_id no válido")
+
+    nombre = body.nombre.strip()
+    if len(nombre) > 80:
+        raise HTTPException(status_code=400, detail="Nombre demasiado largo")
+
+    owner = _owner_de(device) or str(device.get("id") or "anon")
+    _guardar_nombre_lugar(owner, place_id, nombre)
+    return {"id": place_id, "nombre": nombre or None}
+
+
+@app.get("/api/map/trips")
+async def get_map_trips(
+    carpeta: Optional[str] = Query(None),
+    persona: Optional[str] = Query(None),
+    desde: Optional[str] = Query(None),
+    hasta: Optional[str] = Query(None),
+    x_device_token: Optional[str] = Header(None),
+):
+    """Deduce viajes a partir de los ítems geolocalizados visibles (tarea 96)."""
+    device = _require_device(x_device_token)
+    items = _items_mapa_visibles(device, carpeta=carpeta, persona=persona, desde=desde, hasta=hasta)
+    return {"trips": deducir_viajes(items)}
+
 
 @app.get("/api/items/{item_id}/info")
 async def get_item_info(item_id: str, x_device_token: Optional[str] = Header(None)):
