@@ -3,7 +3,7 @@
     "name": "Vault Mobile",
     "slug": "vault-mobile",
     "scheme": "vault-mobile",
-    "version": "1.0.9",
+    "version": "1.1.0",
     "sdkVersion": "54.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
@@ -25,7 +25,7 @@
         "backgroundColor": "#002e1a"
       },
       "package": "com.pccom.vaultingestor",
-      "versionCode": 10,
+      "versionCode": 11,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE",
