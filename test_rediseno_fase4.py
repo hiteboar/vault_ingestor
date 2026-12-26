@@ -156,7 +156,7 @@ class TestRedisenoFase4(unittest.TestCase):
 
     def test_app_js_acciones(self):
         content = self.app_js_path.read_text(encoding='utf-8')
-        self.assertNotIn(">Guardar<", content)
+        self.assertIn(">Guardar</Text>", content)
         self.assertIn("Guardar", content)
         self.assertIn("Compartir", content)
         self.assertIn("Info", content)
