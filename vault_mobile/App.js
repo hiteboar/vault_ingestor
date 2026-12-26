@@ -35,7 +35,7 @@ import * as uploadQueue from './uploadQueue';
 import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
 const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
-const { resumenLugar, formatRangoFechas } = require('./mapCore');
+const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, periodosDisponibles, agruparPorDia } = require('./mapCore');
 import { AppState } from 'react-native';
 import { Linking, Share } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
@@ -230,6 +230,9 @@ function MainApp() {
 const [placeIds, setPlaceIds] = useState(null);
 const [zoneIds, setZoneIds] = useState(null);
 const [panelState, setPanelState] = useState('retraido');
+const [mapChip, setMapChip] = useState('todo');
+const [mapPeriodo, setMapPeriodo] = useState(null);
+const [sliderAncho, setSliderAncho] = useState(0);
 const [mapThumbs, setMapThumbs] = useState({});
 const mapThumbIdsRef = useRef(new Set());
 const mapHtmlRef = useRef(null);
@@ -500,7 +503,11 @@ useEffect(() => {
 
 useEffect(() => {
   if (view !== 'map' || !mapWebViewRef.current) return;
-  const payload = (items || [])
+  const payload = filtrarItemsMapa(items || [], {
+    chip: mapChip,
+    privateFolder,
+    periodo: mapPeriodo,
+  })
     .filter(
       (it) =>
         it &&
@@ -518,7 +525,7 @@ useEffect(() => {
     }));
   const js = `window.mapData=${JSON.stringify(payload).replace(/</g, '\\u003c')};if(typeof initMap==='function'){initMap();}true;`;
   mapWebViewRef.current.injectJavaScript(js);
-}, [view, items, mapThumbs]);
+}, [view, items, mapThumbs, mapChip, mapPeriodo, privateFolder]);
 
   const [status, setStatus] = useState(null);
   const [role, setRole] = useState('standard');
@@ -2421,7 +2428,13 @@ useEffect(() => {
     mapHtmlRef.current = { html: getMapHtml() };
   }
 
-  const gpsItems = (items || []).filter(
+  const filteredItems = filtrarItemsMapa(items || [], {
+    chip: mapChip,
+    privateFolder,
+    periodo: mapPeriodo,
+  });
+
+  const gpsItems = filteredItems.filter(
     (it) =>
       it &&
       it.gps &&
@@ -2443,32 +2456,68 @@ useEffect(() => {
   const activeIds = placeIds !== null ? placeIds : zoneIds;
   const activeIdSet = activeIds !== null ? new Set(activeIds) : null;
   const filteredPanelItems = activeIdSet
-    ? gpsItems.filter((it) => activeIdSet.has(it.id))
-    : gpsItems;
-  const panelItems = [...filteredPanelItems].sort((a, b) =>
-    String((b && b.timestamp) || '').localeCompare(String((a && a.timestamp) || ''))
-  );
+    ? filteredItems.filter((it) => activeIdSet.has(it.id))
+    : filteredItems;
+  const panelItems = [...filteredPanelItems].sort((a, b) => {
+    const ta = a && a.timestamp ? String(a.timestamp) : '';
+    const tb = b && b.timestamp ? String(b.timestamp) : '';
+    if (!ta && !tb) return 0;
+    if (!ta) return 1;
+    if (!tb) return -1;
+    return tb.localeCompare(ta);
+  });
 
   const resumen = resumenLugar(panelItems);
   const rangoFechas = formatRangoFechas(resumen.desde, resumen.hasta);
   const sheetHeight =
     panelState === 'expandido' ? '62%' : panelState === 'medio' ? 190 : 36;
 
-  const dayGroups = [];
-  if (panelState === 'expandido') {
-    const dayIndex = {};
-    panelItems.forEach((it) => {
-      const day =
-        typeof it.timestamp === 'string' && it.timestamp.length >= 10
-          ? it.timestamp.slice(0, 10)
-          : 'Sin fecha';
-      if (dayIndex[day] === undefined) {
-        dayIndex[day] = dayGroups.length;
-        dayGroups.push({ day, items: [] });
-      }
-      dayGroups[dayIndex[day]].items.push(it);
-    });
-  }
+  const dayGroups = panelState === 'expandido' ? agruparPorDia(panelItems) : [];
+
+  const chips = chipsCarpetas(items || [], privateFolder);
+  const per = periodosDisponibles(items || []);
+  const posiciones = [
+    { id: null, label: 'Todo' },
+    ...(per && Array.isArray(per.periodos)
+      ? per.periodos.map((p) => ({ id: p.clave, label: p.etiqueta }))
+      : []),
+    ...(per && per.sinFecha ? [{ id: 'sin-fecha', label: 'Sin fecha' }] : []),
+  ];
+  const indicePeriodo = Math.max(
+    0,
+    posiciones.findIndex((p) => p.id === mapPeriodo)
+  );
+
+  const cambiarChip = (chipId) => {
+    setMapChip(chipId);
+    setPlaceIds(null);
+    setZoneIds(null);
+  };
+
+  const cambiarPeriodo = (periodoId) => {
+    setMapPeriodo(periodoId);
+    setPlaceIds(null);
+    setZoneIds(null);
+  };
+
+  const seleccionarPeriodoPorX = (x) => {
+    if (!sliderAncho || sliderAncho <= 0 || posiciones.length === 0) return;
+    const maxIdx = posiciones.length - 1;
+    const raw = maxIdx > 0 ? Math.round((x / sliderAncho) * maxIdx) : 0;
+    const indice = Math.max(0, Math.min(maxIdx, raw));
+    cambiarPeriodo(posiciones[indice].id);
+  };
+
+  const sliderResponder = PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: (evt) => {
+      seleccionarPeriodoPorX(evt.nativeEvent.locationX);
+    },
+    onPanResponderMove: (evt) => {
+      seleccionarPeriodoPorX(evt.nativeEvent.locationX);
+    },
+  });
 
   const handleMapMessage = (event) => {
     try {
@@ -2508,6 +2557,165 @@ useEffect(() => {
         originWhitelist={['*']}
         style={{ flex: 1, backgroundColor: '#002e1a' }}
       />
+
+      <View
+        style={{
+          position: 'absolute',
+          top: insets.top + 8,
+          left: 12,
+          right: 12,
+          zIndex: 5,
+        }}
+      >
+        <FlatList
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          data={chips}
+          extraData={mapChip}
+          keyExtractor={(item, idx) =>
+            String(item && item.id !== undefined ? item.id : idx)
+          }
+          contentContainerStyle={{ paddingVertical: 2 }}
+          renderItem={({ item }) => {
+            const chipId = item.id !== undefined ? item.id : item.clave;
+            const activo = chipId === mapChip;
+            return (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => cambiarChip(chipId)}
+                style={{
+                  backgroundColor: activo ? '#d4af37' : 'rgba(0, 46, 26, 0.82)',
+                  borderColor: activo ? '#d4af37' : 'rgba(212, 175, 55, 0.45)',
+                  borderWidth: 1,
+                  borderRadius: 16,
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                  marginRight: 8,
+                }}
+              >
+                <Text
+                  style={{
+                    color: activo ? '#002e1a' : '#ffffff',
+                    fontSize: 12,
+                    fontWeight: activo ? '700' : '600',
+                  }}
+                >
+                  {item.label} ({item.count})
+                </Text>
+              </TouchableOpacity>
+            );
+          }}
+        />
+
+        <View
+          style={{
+            marginTop: 8,
+            backgroundColor: 'rgba(0, 46, 26, 0.88)',
+            borderColor: 'rgba(212, 175, 55, 0.4)',
+            borderWidth: 1,
+            borderRadius: 12,
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+          }}
+        >
+          <Text
+            style={{
+              color: '#d4af37',
+              fontSize: 12,
+              fontWeight: '700',
+              textAlign: 'center',
+              marginBottom: 4,
+            }}
+          >
+            {(posiciones[indicePeriodo] && posiciones[indicePeriodo].label) || 'Todo'}
+          </Text>
+
+          <TouchableOpacity
+            activeOpacity={1}
+            onLayout={(e) => setSliderAncho(e.nativeEvent.layout.width)}
+            onPress={(e) => seleccionarPeriodoPorX(e.nativeEvent.locationX)}
+            style={{ height: 28, justifyContent: 'center' }}
+          >
+            <View
+              {...sliderResponder.panHandlers}
+              style={{
+                height: 28,
+                justifyContent: 'center',
+                position: 'relative',
+              }}
+            >
+              <View
+                pointerEvents="none"
+                style={{
+                  height: 3,
+                  borderRadius: 2,
+                  backgroundColor: 'rgba(212, 175, 55, 0.35)',
+                  width: '100%',
+                }}
+              />
+              {sliderAncho > 0 &&
+                posiciones.map((pos, idx) => {
+                  const x =
+                    posiciones.length > 1
+                      ? (idx / (posiciones.length - 1)) * sliderAncho
+                      : sliderAncho / 2;
+                  const esActivo = idx === indicePeriodo;
+                  return (
+                    <View
+                      key={String(pos.id === null ? 'todo' : pos.id)}
+                      pointerEvents="none"
+                      style={{
+                        position: 'absolute',
+                        left: x - 3,
+                        top: 11,
+                        width: 6,
+                        height: 6,
+                        borderRadius: 3,
+                        backgroundColor: esActivo
+                          ? '#d4af37'
+                          : 'rgba(255, 255, 255, 0.55)',
+                      }}
+                    />
+                  );
+                })}
+              {sliderAncho > 0 && (
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left:
+                      (posiciones.length > 1
+                        ? (indicePeriodo / (posiciones.length - 1)) * sliderAncho
+                        : sliderAncho / 2) - 9,
+                    top: 5,
+                    width: 18,
+                    height: 18,
+                    borderRadius: 9,
+                    backgroundColor: '#d4af37',
+                    borderWidth: 2,
+                    borderColor: '#002e1a',
+                  }}
+                />
+              )}
+            </View>
+          </TouchableOpacity>
+
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              marginTop: 2,
+            }}
+          >
+            <Text style={{ color: 'rgba(255, 255, 255, 0.8)', fontSize: 10 }}>
+              {posiciones[0] ? posiciones[0].label : ''}
+            </Text>
+            <Text style={{ color: 'rgba(255, 255, 255, 0.8)', fontSize: 10 }}>
+              {posiciones.length > 0 ? posiciones[posiciones.length - 1].label : ''}
+            </Text>
+          </View>
+        </View>
+      </View>
 
       <View
         style={[
