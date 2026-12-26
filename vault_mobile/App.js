@@ -225,7 +225,7 @@ function MainApp() {
   const [refreshing, setRefreshing] = useState(false);
   const [avisoConexion, setAvisoConexion] = useState('');
   const datosCargadosRef = useRef(false);
-  const [view, setView] = useState('gallery'); // 'gallery', 'stats', or 'map'
+  const [view, setView] = useState('map'); const [tab, setTab] = useState('inicio');
   const [compressedMode, setCompressedMode] = useState(true);
   
   // Linking state
@@ -487,7 +487,6 @@ const handleConnectInvite = async () => {
   const [selectedMonth, setSelectedMonth] = useState('All');
   
   // UI - Drawer & Refresh
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [inviteConfigModal, setInviteConfigModal] = useState(false);
   const [selectedInviteFolders, setSelectedInviteFolders] = useState([]);
   const [inviteName, setInviteName] = useState('');
@@ -1774,7 +1773,7 @@ const handleConnectInvite = async () => {
                                           {[...Array(4)].map((_, i) => {
                                               const fi = folderItems[i];
                                               return (
-                                                  <View key={i} style={{ width: '50%', height: '50%', padding: 1, backgroundColor: '#1e293b' }}>
+                                                  <View key={i} style={{ width: '50%', height: '50%', padding: 1, backgroundColor: '#004d2b' }}>
                                                       {fi ? <Thumbnail item={fi} customWidth="100%" onPress={() => setCurrentFolder(item.name)} /> : null}
                                                   </View>
                                               );
@@ -1782,7 +1781,7 @@ const handleConnectInvite = async () => {
                                       </View>
                                   ) : (
                                       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-                                          <MaterialCommunityIcons name="folder-multiple" size={32} color="#3b82f6" />
+                                          <MaterialCommunityIcons name="folder-multiple" size={32} color="#d4af37" />
                                       </View>
                                   )}
                                   <View style={{ position: 'absolute', bottom: 0, width: '100%', backgroundColor: 'rgba(15, 23, 42, 0.8)', paddingVertical: 2, alignItems: 'center' }}>
@@ -1923,7 +1922,7 @@ const handleConnectInvite = async () => {
     return (
       <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom, justifyContent: 'center', alignItems: 'center' }]}>
         <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
-        <ActivityIndicator size="large" color="#3b82f6" />
+        <ActivityIndicator size="large" color="#d4af37" />
       </View>
     );
   }
@@ -1978,7 +1977,7 @@ const handleConnectInvite = async () => {
             <View style={styles.divider}><Text style={styles.dividerText}>O MANUALMENTE</Text></View>
   
             <TextInput style={styles.input} placeholder="URL del servidor" placeholderTextColor="#64748b" value={url} onChangeText={setUrl} autoCapitalize="none"/>
-            <TextInput style={styles.inputPin} placeholder="PIN" placeholderTextColor="#3b82f6" value={pin} onChangeText={setPin} keyboardType="numeric" maxLength={6}/>
+            <TextInput style={styles.inputPin} placeholder="PIN" placeholderTextColor="#d4af37" value={pin} onChangeText={setPin} keyboardType="numeric" maxLength={6}/>
             
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
   
@@ -1991,22 +1990,22 @@ const handleConnectInvite = async () => {
   }
 
   return (
-    <View style={[styles.container, { paddingBottom: insets.bottom }]}>
+    <View style={[styles.container, { paddingBottom: insets.bottom + 84 }]}>
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />       
       {/* Header */}
       {selectionMode ? (
         <>
-          <View style={[styles.header, { backgroundColor: '#1e293b', paddingTop: Math.max(insets.top, 16) + 10 }]}>
+          <View style={[styles.header, { backgroundColor: '#004d2b', paddingTop: Math.max(insets.top, 16) + 10 }]}>
               <View style={{flex: 1, flexDirection: 'row', alignItems: 'center'}}>
                   <TouchableOpacity disabled={deleting || downloading} onPress={() => { setSelectionMode(false); setSelectedItems(new Set()); }} style={{marginRight:15, opacity: (deleting || downloading) ? 0.4 : 1}}>
                       <MaterialCommunityIcons name="close" size={28} color="#94a3b8" />
                   </TouchableOpacity>
-                  {deleting ? (<View style={{flexDirection:'row', alignItems:'center'}}><ActivityIndicator size="small" color="#ef4444" style={{marginRight:8}} /><Text style={styles.headerTitle}>Eliminando… {deleteProgress.done}/{deleteProgress.total}</Text></View>) : downloading ? (<View style={{flexDirection:'row', alignItems:'center'}}><ActivityIndicator size="small" color="#3b82f6" style={{marginRight:8}} /><Text style={styles.headerTitle}>Descargando… {downloadProgress.done}/{downloadProgress.total}</Text></View>) : (<Text style={styles.headerTitle}>{selectedItems.size} seleccionados</Text>)}
+                  {deleting ? (<View style={{flexDirection:'row', alignItems:'center'}}><ActivityIndicator size="small" color="#ef4444" style={{marginRight:8}} /><Text style={styles.headerTitle}>Eliminando… {deleteProgress.done}/{deleteProgress.total}</Text></View>) : downloading ? (<View style={{flexDirection:'row', alignItems:'center'}}><ActivityIndicator size="small" color="#d4af37" style={{marginRight:8}} /><Text style={styles.headerTitle}>Descargando… {downloadProgress.done}/{downloadProgress.total}</Text></View>) : (<Text style={styles.headerTitle}>{selectedItems.size} seleccionados</Text>)}
               </View>
               <View style={{flexDirection: 'row', alignItems:'center'}}>
                   <TouchableOpacity disabled={deleting || downloading} onPress={handleBulkDownload} style={{alignItems: 'center', marginRight: 20, opacity: (deleting || downloading) ? 0.4 : 1}} accessibilityLabel="Descargar seleccionados">
-                      <MaterialCommunityIcons name="download" size={24} color="#3b82f6" />
-                      <Text style={{color: '#3b82f6', fontSize: 11, marginTop: 2}}>Descargar</Text>
+                      <MaterialCommunityIcons name="download" size={24} color="#d4af37" />
+                      <Text style={{color: '#d4af37', fontSize: 11, marginTop: 2}}>Descargar</Text>
                   </TouchableOpacity>
                   <TouchableOpacity disabled={deleting || downloading} onPress={handleBulkDelete} style={{alignItems: 'center', opacity: (deleting || downloading) ? 0.4 : 1}} accessibilityLabel="Eliminar seleccionados">
                       <MaterialCommunityIcons name="trash-can-outline" size={24} color="#ef4444" />
@@ -2014,7 +2013,7 @@ const handleConnectInvite = async () => {
                   </TouchableOpacity>
               </View>
           </View>
-          <View style={{flexDirection: 'row', backgroundColor: '#1e293b', paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#334155', alignItems: 'center'}}>
+          <View style={{flexDirection: 'row', backgroundColor: '#004d2b', paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#0a5c36', alignItems: 'center'}}>
               <TouchableOpacity disabled={deleting || downloading} onPress={selectAllVisible} style={{marginRight: 20, opacity: (deleting || downloading) ? 0.4 : 1}} accessibilityRole="button" accessibilityLabel="Seleccionar todo lo visible">
                   <Text style={{color: '#94a3b8', fontWeight: 'bold', fontSize: 13}}>Todo</Text>
               </TouchableOpacity>
@@ -2028,20 +2027,15 @@ const handleConnectInvite = async () => {
             <View style={{flexDirection: 'row', alignItems: 'center'}}>
                 {view !== 'gallery' && (
                     <TouchableOpacity onPress={() => setView('gallery')} style={{marginRight:15}}>
-                        <MaterialCommunityIcons name="arrow-left" size={28} color="#3b82f6" />
+                        <MaterialCommunityIcons name="arrow-left" size={28} color="#d4af37" />
                     </TouchableOpacity>
                 )}
-                <Text style={styles.headerTitle}>{view === 'stats' ? 'Panel de control' : view === 'map' ? 'Mapa' : 'Vault Ingestor'}</Text>
+                <Text style={styles.headerTitle}>{tab === 'familia' ? 'Familia' : tab === 'carpetas' ? 'Carpetas' : tab === 'recuerdos' ? 'Recuerdos' : 'Inicio'}</Text>
             </View>
             <View style={{flexDirection: 'row', alignItems:'center'}}>
                 <TouchableOpacity onPress={() => loadData(true)} disabled={loading} style={{marginRight: 20}}>
-                    {loading ? <ActivityIndicator size="small" color="#3b82f6"/> : <MaterialCommunityIcons name="refresh" size={28} color="#3b82f6" />}
+                    {loading ? <ActivityIndicator size="small" color="#d4af37"/> : <MaterialCommunityIcons name="refresh" size={28} color="#d4af37" />}
                 </TouchableOpacity>
-                {!previewItem && (
-                    <TouchableOpacity onPress={() => setDrawerOpen(true)}>
-                        <MaterialCommunityIcons name="menu" size={32} color="#fff" />
-                    </TouchableOpacity>
-                )}
             </View>
         </View>
       )}
@@ -2125,7 +2119,7 @@ const handleConnectInvite = async () => {
                     <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 10 }}>
                         <Text style={styles.filterLabel}>Comprimir</Text>
                         <Switch
-                            trackColor={{ false: "#334155", true: "#3b82f6" }}
+                            trackColor={{ false: "#0a5c36", true: "#d4af37" }}
                             thumbColor={"#f8fafc"}
                             onValueChange={setCompressedMode}
                             value={compressedMode}
@@ -2147,12 +2141,12 @@ const handleConnectInvite = async () => {
                         {showSortMenu && (
                             <View style={styles.sortMenuDropdown}>
                                 <TouchableOpacity style={styles.sortMenuItem} onPress={() => { setSortMode('time'); setShowSortMenu(false); }}>
-                                    <MaterialCommunityIcons name={sortMode === 'time' ? 'check' : 'blank'} size={16} color="#3b82f6" style={{marginRight: 5}}/>
-                                    <Text style={[styles.sortMenuItemText, sortMode === 'time' && {color: '#3b82f6'}]}>Por fecha</Text>
+                                    <MaterialCommunityIcons name={sortMode === 'time' ? 'check' : 'blank'} size={16} color="#d4af37" style={{marginRight: 5}}/>
+                                    <Text style={[styles.sortMenuItemText, sortMode === 'time' && {color: '#d4af37'}]}>Por fecha</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity style={styles.sortMenuItem} onPress={() => { setSortMode('type'); setShowSortMenu(false); }}>
-                                    <MaterialCommunityIcons name={sortMode === 'type' ? 'check' : 'blank'} size={16} color="#3b82f6" style={{marginRight: 5}}/>
-                                    <Text style={[styles.sortMenuItemText, sortMode === 'type' && {color: '#3b82f6'}]}>Por tipo</Text>
+                                    <MaterialCommunityIcons name={sortMode === 'type' ? 'check' : 'blank'} size={16} color="#d4af37" style={{marginRight: 5}}/>
+                                    <Text style={[styles.sortMenuItemText, sortMode === 'type' && {color: '#d4af37'}]}>Por tipo</Text>
                                 </TouchableOpacity>
                             </View>
                         )}
@@ -2184,8 +2178,8 @@ const handleConnectInvite = async () => {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={onRefresh}
-                colors={['#3b82f6']}
-                tintColor="#3b82f6"
+                colors={['#d4af37']}
+                tintColor="#d4af37"
               />
             }
             ListEmptyComponent={
@@ -2222,7 +2216,7 @@ const handleConnectInvite = async () => {
 
             {/* Static bottom progress bar */}
             {uploadState.active && (
-                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#1e293b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#334155', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.35, shadowRadius: 4, zIndex: 100 }}>
+                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#004d2b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.35, shadowRadius: 4, zIndex: 100 }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                         <Text style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={1} ellipsizeMode="middle">
                             {isCancellingUpload ? 'Cancelando...' : `(${uploadState.current}/${uploadState.total}) ${uploadState.currentFileName || 'Archivo'}`}
@@ -2251,13 +2245,13 @@ const handleConnectInvite = async () => {
                     
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                         <Text style={{ color: '#94a3b8', fontSize: 11 }}>{uploadState.statusText || 'Subiendo...'}</Text>
-                        <Text style={{ color: '#3b82f6', fontSize: 13, fontWeight: 'bold' }}>
+                        <Text style={{ color: '#d4af37', fontSize: 13, fontWeight: 'bold' }}>
                             {uploadState.overallPercent || uploadState.filePercent || 0}%
                         </Text>
                     </View>
                     
-                    <View style={{ height: 6, backgroundColor: '#334155', borderRadius: 3, overflow: 'hidden' }}>
-                        <View style={{ width: `${Math.min(100, Math.max(0, uploadState.overallPercent || uploadState.filePercent || 0))}%`, height: '100%', backgroundColor: isCancellingUpload ? '#ef4444' : '#3b82f6' }} />
+                    <View style={{ height: 6, backgroundColor: '#0a5c36', borderRadius: 3, overflow: 'hidden' }}>
+                        <View style={{ width: `${Math.min(100, Math.max(0, uploadState.overallPercent || uploadState.filePercent || 0))}%`, height: '100%', backgroundColor: isCancellingUpload ? '#ef4444' : '#d4af37' }} />
                     </View>
 
                     <Text style={{ color: '#94a3b8', fontSize: 11, marginTop: 6 }}>
@@ -2269,7 +2263,7 @@ const handleConnectInvite = async () => {
 
             {/* Cola persistente de compartidos (tarea 42) */}
             {queueEntries.length > 0 && !uploadState.active && (
-                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#1e293b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#334155', elevation: 8, zIndex: 100 }}>
+                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#004d2b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, zIndex: 100 }}>
                     {queueEntries.some((entry) => entry.status === 'failed') ? (
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Text style={{ color: '#fca5a5', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={2}>
@@ -2277,7 +2271,7 @@ const handleConnectInvite = async () => {
                             </Text>
                             <TouchableOpacity
                                 onPress={() => uploadQueue.retryFailed()}
-                                style={{ backgroundColor: '#3b82f6', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
+                                style={{ backgroundColor: '#d4af37', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
                             >
                                 <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>Reintentar</Text>
                             </TouchableOpacity>
@@ -2301,8 +2295,8 @@ const handleConnectInvite = async () => {
                                 </TouchableOpacity>
                             </View>
                             {(() => { const qp = uploadQueue.queueProgress(queueEntries, queueProgress); return (<>
-                            <View style={{ height: 6, backgroundColor: '#334155', borderRadius: 3, overflow: 'hidden' }}>
-                                <View style={{ width: `${qp.overallPercent}%`, height: '100%', backgroundColor: '#3b82f6' }} />
+                            <View style={{ height: 6, backgroundColor: '#0a5c36', borderRadius: 3, overflow: 'hidden' }}>
+                                <View style={{ width: `${qp.overallPercent}%`, height: '100%', backgroundColor: '#d4af37' }} />
                             </View>
                             <Text style={{ color: '#94a3b8', fontSize: 11, marginTop: 6 }}>
                                 {qp.filePercent}% de este archivo{qp.batchTotal > 1 ? ` • ${qp.overallPercent}% del lote (${qp.batchDone} de ${qp.batchTotal} terminados)` : ''}{qp.totalBytes > 0 ? ` • ${formatBytes(qp.doneBytes)} de ${formatBytes(qp.totalBytes)}` : ''}
@@ -2315,36 +2309,9 @@ const handleConnectInvite = async () => {
                     )}
                 </View>
             )}
-
-            {/* Subida Flotante */}
-            <View style={[styles.fabContainer, { bottom: Math.max(insets.bottom, 15) + 25 }]}>
-                {uploadMenuVisible && (
-                    <View style={styles.uploadMenu}>
-                        <TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument}>
-                            <MaterialCommunityIcons name="file-outline" size={20} color="#fff" />
-                            <Text style={styles.uploadMenuText}>Archivos</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia}>
-                            <MaterialCommunityIcons name="image-outline" size={20} color="#fff" />
-                            <Text style={styles.uploadMenuText}>Images / Videos</Text>
-                        </TouchableOpacity>
-                    </View>
-                )}
-                
-                {uploadState.active ? (
-                    <View style={styles.fab}><ActivityIndicator color="#fff"/></View>
-                ) : (
-                    <TouchableOpacity 
-                        style={[styles.fab, uploadMenuVisible && { backgroundColor: '#ef4444', transform: [{ rotate: '45deg' }] }]} 
-                        onPress={() => setUploadMenuVisible(!uploadMenuVisible)}
-                    >
-                        <MaterialCommunityIcons name="plus" size={32} color="#fff" />
-                    </TouchableOpacity>
-                )}
-            </View>
         </View>
       ) : view === 'map' ? (
-        <View style={{ flex: 1, backgroundColor: '#0f172a' }}>
+        <View style={{ flex: 1, backgroundColor: '#002e1a' }}>
             <WebView
                 originWhitelist={['*']}
                 source={{ html: getMapHtml() }}
@@ -2362,13 +2329,14 @@ const handleConnectInvite = async () => {
         </View>
       ) : (
         <View style={styles.statsContainer}>
-          <View style={styles.statCard}>
+          {role === 'admin' && (<View style={styles.statCard}><Text style={styles.statLabel}>Familia</Text><TouchableOpacity style={styles.button} onPress={openInviteConfig}><Text style={styles.buttonText}>Invitar usuario</Text></TouchableOpacity><TouchableOpacity style={[styles.button,{marginTop:10}]} onPress={openDevices}><Text style={styles.buttonText}>Dispositivos</Text></TouchableOpacity></View>)}
+                    <View style={styles.statCard}>
              <View style={{flexDirection:'row', alignItems:'center', marginBottom: 10}}>
                 <MaterialCommunityIcons name="harddisk" size={20} color="#94a3b8" style={{marginRight:8}} />
                 <Text style={styles.statLabel}>Uso de disco</Text>
              </View>
              <View style={styles.progressBarBg}>
-                <View style={[styles.progressBarFill, { width: `${status?.disk?.percent || 0}%`, backgroundColor: (status?.disk?.percent > 90 ? '#ef4444' : '#3b82f6') }]} />
+                <View style={[styles.progressBarFill, { width: `${status?.disk?.percent || 0}%`, backgroundColor: (status?.disk?.percent > 90 ? '#ef4444' : '#d4af37') }]} />
              </View>
              <Text style={styles.statValue}>{Math.round(status?.disk?.percent || 0)}%</Text>
              <Text style={styles.statSub}>
@@ -2418,7 +2386,7 @@ const handleConnectInvite = async () => {
              </Text>
 
              <TouchableOpacity 
-                style={[styles.button, {paddingVertical: 12, backgroundColor: updateInfo?.hasUpdate ? '#10b981' : '#3b82f6'}]} 
+                style={[styles.button, {paddingVertical: 12, backgroundColor: updateInfo?.hasUpdate ? '#10b981' : '#d4af37'}]} 
                 onPress={() => updateInfo?.hasUpdate ? setUpdateModalVisible(true) : handleCheckUpdate(true)}
                 disabled={isCheckingUpdate}
              >
@@ -2464,7 +2432,7 @@ const handleConnectInvite = async () => {
                   {/* File Preview Logic */}
                   {(() => {
                       if (previewLoading && !previewSrc && !previewError) {
-                          return <ActivityIndicator size="large" color="#3b82f6" />;
+                          return <ActivityIndicator size="large" color="#d4af37" />;
                       }
 
                       if (previewError) {
@@ -2510,7 +2478,7 @@ const handleConnectInvite = async () => {
                                       />
                                       </Animated.View>
                                   )}
-                                  {previewLoading && <ActivityIndicator size="large" color="#3b82f6" style={styles.spinner} />}
+                                  {previewLoading && <ActivityIndicator size="large" color="#d4af37" style={styles.spinner} />}
                               </View>
                           );
                       } else if (isVideo) {
@@ -2534,9 +2502,9 @@ const handleConnectInvite = async () => {
                                           }}
                                       />
                                   ) : (
-                                       <ActivityIndicator size="large" color="#3b82f6" />
+                                       <ActivityIndicator size="large" color="#d4af37" />
                                   )}
-                                  {previewLoading && <ActivityIndicator size="large" color="#3b82f6" style={styles.spinner} />}
+                                  {previewLoading && <ActivityIndicator size="large" color="#d4af37" style={styles.spinner} />}
                               </View>
                           );
                       } else {
@@ -2607,7 +2575,7 @@ const handleConnectInvite = async () => {
                   <View style={styles.promptCard}>
                       <Text style={styles.promptTitle}>Información del archivo</Text>
                       {infoLoading ? (
-                          <ActivityIndicator size="large" color="#3b82f6" />
+                          <ActivityIndicator size="large" color="#d4af37" />
                       ) : fileInfo ? (
                           <View style={{ gap: 15, marginBottom: 20 }}>
                               <View>
@@ -2642,88 +2610,111 @@ const handleConnectInvite = async () => {
               </View>
           </Modal>
       )}
+       {uploadMenuVisible && (<View style={[styles.uploadMenu,{bottom:Math.max(insets.bottom,8)+86,right:undefined,alignSelf:'center',position:'absolute',zIndex:1002}]}><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument}><MaterialCommunityIcons name="file-outline" size={20} color="#fff" /><Text style={styles.uploadMenuText}>Archivos</Text></TouchableOpacity><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia}><MaterialCommunityIcons name="image-outline" size={20} color="#fff" /><Text style={styles.uploadMenuText}>Fotos / Vídeos</Text></TouchableOpacity></View>)}
+<View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+  <TouchableOpacity
+    style={styles.bottomNavItem}
+    activeOpacity={0.75}
+    onPress={() => {
+      setTab('inicio');
+      setView('map');
+      setUploadMenuVisible(false);
+    }}
+  >
+    <MaterialCommunityIcons
+      name={tab === 'inicio' ? 'home-variant' : 'home-variant-outline'}
+      size={22}
+      color={tab === 'inicio' ? '#d4af37' : '#a7c4b5'}
+    />
+    <Text style={[styles.bottomNavLabel, tab === 'inicio' && styles.bottomNavLabelActive]}>
+      Inicio
+    </Text>
+  </TouchableOpacity>
 
-       {/* Side Menu Drawer */}
-       {drawerOpen && (
-           <Modal transparent={true} visible={true} animationType="none" onRequestClose={() => setDrawerOpen(false)}>
-               <View style={styles.drawerContainer}>
-                   <TouchableOpacity style={styles.drawerOverlay} onPress={() => setDrawerOpen(false)} />
-                   <View style={[styles.drawerContent, { paddingTop: Math.max(insets.top, 16) + 20, paddingBottom: Math.max(insets.bottom, 16) + 10 }]}>
-                       <View style={styles.drawerHeader}>
-                           <Text style={styles.drawerTitle}>Menú</Text>
-                           <TouchableOpacity onPress={() => setDrawerOpen(false)}>
-                               <Text style={{color:'#64748b', fontSize: 20}}>✕</Text>
-                           </TouchableOpacity>
-                       </View>
+  <TouchableOpacity
+    style={styles.bottomNavItem}
+    activeOpacity={0.75}
+    onPress={() => {
+      setTab('carpetas');
+      setView('gallery');
+      setUploadMenuVisible(false);
+    }}
+  >
+    <MaterialCommunityIcons
+      name={tab === 'carpetas' ? 'folder-multiple' : 'folder-multiple-outline'}
+      size={22}
+      color={tab === 'carpetas' ? '#d4af37' : '#a7c4b5'}
+    />
+    <Text style={[styles.bottomNavLabel, tab === 'carpetas' && styles.bottomNavLabelActive]}>
+      Carpetas
+    </Text>
+  </TouchableOpacity>
 
-                       <View style={styles.drawerUserInfo}>
-                           <Text style={styles.drawerRoleLabel}>Usuario</Text>
-                           <Text style={styles.drawerRoleValue}>{role === 'admin' ? 'Administrator' : 'Standard'}</Text>
-                       </View>
+  <TouchableOpacity
+    style={styles.bottomNavUploadSlot}
+    activeOpacity={0.85}
+    onPress={() => setUploadMenuVisible((prev) => !prev)}
+  >
+    <View
+      style={[
+        styles.bottomNavUploadBtn,
+        (uploadMenuVisible || uploadState.active) && styles.bottomNavUploadBtnActive,
+      ]}
+    >
+      <MaterialCommunityIcons
+        name={uploadState.active ? 'cloud-sync' : uploadMenuVisible ? 'close' : 'plus'}
+        size={26}
+        color="#002e1a"
+      />
+    </View>
+    <Text
+      style={[
+        styles.bottomNavLabel,
+        (uploadMenuVisible || uploadState.active) && styles.bottomNavLabelActive,
+      ]}
+    >
+      Subir
+    </Text>
+  </TouchableOpacity>
 
-                       <View style={styles.drawerDivider} />
+  <TouchableOpacity
+    style={styles.bottomNavItem}
+    activeOpacity={0.75}
+    onPress={() => {
+      setTab('recuerdos');
+      setView('gallery');
+      setUploadMenuVisible(false);
+    }}
+  >
+    <MaterialCommunityIcons
+      name={tab === 'recuerdos' ? 'image-multiple' : 'image-multiple-outline'}
+      size={22}
+      color={tab === 'recuerdos' ? '#d4af37' : '#a7c4b5'}
+    />
+    <Text style={[styles.bottomNavLabel, tab === 'recuerdos' && styles.bottomNavLabelActive]}>
+      Recuerdos
+    </Text>
+  </TouchableOpacity>
 
-                       <TouchableOpacity 
-                           style={styles.drawerItem} 
-                           onPress={() => { setView('gallery'); setDrawerOpen(false); }}
-                       >
-                           <MaterialCommunityIcons name="image-multiple" size={24} color="#3b82f6" style={styles.drawerItemIcon} />
-                           <Text style={styles.drawerItemText}>Galería</Text>
-                       </TouchableOpacity>
-                       
-                       <TouchableOpacity 
-                           style={styles.drawerItem} 
-                           onPress={() => { setView('map'); setDrawerOpen(false); }}
-                       >
-                           <MaterialCommunityIcons name="map" size={24} color="#10b981" style={styles.drawerItemIcon} />
-                           <Text style={styles.drawerItemText}>Mapa</Text>
-                       </TouchableOpacity>
-
-                       <TouchableOpacity 
-                           style={styles.drawerItem} 
-                           onPress={() => { setView('stats'); setDrawerOpen(false); }}
-                       >
-                           <MaterialCommunityIcons name="monitor-dashboard" size={24} color="#3b82f6" style={styles.drawerItemIcon} />
-                           <Text style={styles.drawerItemText}>Panel de control</Text>
-                       </TouchableOpacity>
-
-                       {role === 'admin' && (
-                           <TouchableOpacity 
-                               style={styles.drawerItem} 
-                               onPress={openInviteConfig}
-                           >
-                               <MaterialCommunityIcons name="account-plus-outline" size={24} color="#10b981" style={styles.drawerItemIcon} />
-                               <Text style={styles.drawerItemText}>Invitar usuario</Text>
-                           </TouchableOpacity>
-                       )}
-
-                       {role === 'admin' && (
-                           <TouchableOpacity
-                             style={styles.drawerItem}
-                             onPress={() => {
-                               setDrawerOpen(false);
-                               openDevices();
-                             }}
-                           >
-                             <MaterialCommunityIcons
-                               name="devices"
-                               size={24}
-                               color="#3b82f6"
-                               style={styles.drawerItemIcon}
-                             />
-                             <Text style={styles.drawerItemText}>Dispositivos</Text>
-                           </TouchableOpacity>
-                       )}
-
-                       <View style={{flex:1}} />
-                       
-                       <View style={styles.drawerFooter}>
-                           <Text style={styles.drawerFooterText}>Vault Ingestor v1.2</Text>
-                       </View>
-                   </View>
-               </View>
-           </Modal>
-       )}
+  <TouchableOpacity
+    style={styles.bottomNavItem}
+    activeOpacity={0.75}
+    onPress={() => {
+      setTab('familia');
+      setView('stats');
+      setUploadMenuVisible(false);
+    }}
+  >
+    <MaterialCommunityIcons
+      name={tab === 'familia' ? 'account-group' : 'account-group-outline'}
+      size={22}
+      color={tab === 'familia' ? '#d4af37' : '#a7c4b5'}
+    />
+    <Text style={[styles.bottomNavLabel, tab === 'familia' && styles.bottomNavLabelActive]}>
+      Familia
+    </Text>
+  </TouchableOpacity>
+</View>
 
        {/* Invite Configuration Modal */}
        {inviteConfigModal && (
@@ -2818,7 +2809,7 @@ const handleConnectInvite = async () => {
                            <TouchableOpacity
                                style={[
                                    styles.button,
-                                   { flex: 1, backgroundColor: '#334155' },
+                                   { flex: 1, backgroundColor: '#0a5c36' },
                                    creatingInvite && { opacity: 0.4 },
                                ]}
                                onPress={() => setInviteConfigModal(false)}
@@ -2850,7 +2841,7 @@ const handleConnectInvite = async () => {
        {inviteModal && inviteData && (
             <Modal visible={true} transparent={true} animationType="slide">
                <View style={styles.modalBg}>
-                    <View style={[styles.qrCard, { padding: 30, backgroundColor: '#0f172a', borderColor: '#334155', borderWidth: 1, alignItems: 'center' }]}>
+                    <View style={[styles.qrCard, { padding: 30, backgroundColor: '#002e1a', borderColor: '#0a5c36', borderWidth: 1, alignItems: 'center' }]}>
                         <Text style={styles.qrTitle}>Invitación creada</Text>
                         <Text style={styles.qrText}>
                           La otra persona escanea este código o abre el enlace y pulsa Conectar mi galería.
@@ -2890,7 +2881,7 @@ const handleConnectInvite = async () => {
              <View
                style={[
                  styles.promptCard,
-                 { backgroundColor: '#0f172a', maxHeight: '80%', width: '92%' },
+                 { backgroundColor: '#002e1a', maxHeight: '80%', width: '92%' },
                ]}
              >
                <Text style={[styles.promptTitle, { color: '#f8fafc' }]}>
@@ -2963,12 +2954,12 @@ const handleConnectInvite = async () => {
                           flexDirection: 'row',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          backgroundColor: '#1e293b',
+                          backgroundColor: '#004d2b',
                           borderRadius: 10,
                           padding: 12,
                           marginBottom: 8,
                           borderWidth: 1,
-                          borderColor: '#334155',
+                          borderColor: '#0a5c36',
                         }}
                       >
                         <View style={{ flex: 1, marginRight: 10 }}>
@@ -3013,9 +3004,9 @@ const handleConnectInvite = async () => {
                                       paddingHorizontal: 8,
                                       paddingVertical: 4,
                                       borderRadius: 12,
-                                      backgroundColor: active ? '#3b82f6' : '#0f172a',
+                                      backgroundColor: active ? '#d4af37' : '#002e1a',
                                       borderWidth: 1,
-                                      borderColor: active ? '#3b82f6' : '#334155',
+                                      borderColor: active ? '#d4af37' : '#0a5c36',
                                     }}
                                   >
                                     <Text
@@ -3123,7 +3114,7 @@ const handleConnectInvite = async () => {
                         />
 
                         <View style={{flexDirection:'row', gap: 10}}>
-                            <TouchableOpacity style={[styles.button, {flex:1, backgroundColor:'#334155'}, creatingFolder && {opacity: 0.4}]} onPress={() => {setNewFolderModal(false); setNewFolderName('');}} disabled={creatingFolder}>
+                            <TouchableOpacity style={[styles.button, {flex:1, backgroundColor:'#0a5c36'}, creatingFolder && {opacity: 0.4}]} onPress={() => {setNewFolderModal(false); setNewFolderName('');}} disabled={creatingFolder}>
                                 <Text style={styles.buttonText}>Cancelar</Text>
                             </TouchableOpacity>
                             <TouchableOpacity 
@@ -3152,7 +3143,7 @@ const handleConnectInvite = async () => {
                             <View style={{ maxHeight: 180, width: '100%', marginVertical: 10 }}>
                                 <ScrollView nestedScrollEnabled={true}>
                                     {shareFiles.map((file, idx) => (
-                                        <View key={idx} style={{ backgroundColor: '#1e293b', padding: 10, borderRadius: 8, marginBottom: 8, width: '100%' }}>
+                                        <View key={idx} style={{ backgroundColor: '#004d2b', padding: 10, borderRadius: 8, marginBottom: 8, width: '100%' }}>
                                             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
                                                 {file.mimeType?.startsWith('image') && file.path ? (
                                                     <Image source={{ uri: file.path }} style={{ width: 32, height: 32, borderRadius: 4, marginRight: 10 }} />
@@ -3183,7 +3174,7 @@ const handleConnectInvite = async () => {
                                             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                                                 <MaterialCommunityIcons name="calendar-edit" size={16} color="#64748b" style={{ marginRight: 5 }} />
                                                 <TextInput 
-                                                    style={{ flex: 1, backgroundColor: '#0f172a', color: '#fff', fontSize: 12, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: '#334155' }}
+                                                    style={{ flex: 1, backgroundColor: '#002e1a', color: '#fff', fontSize: 12, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: '#0a5c36' }}
                                                     placeholder="Fecha (YYYY-MM-DD HH:MM:SS)"
                                                     placeholderTextColor="#475569"
                                                     value={file.customDate}
@@ -3211,20 +3202,20 @@ const handleConnectInvite = async () => {
                                     <TouchableOpacity 
                                         style={{
                                             padding: 12,
-                                            backgroundColor: selectedShareFolder === f ? '#1e3a8a' : '#1e293b',
+                                            backgroundColor: selectedShareFolder === f ? '#1e3a8a' : '#004d2b',
                                             borderRadius: 8,
                                             marginBottom: 6,
                                             flexDirection: 'row',
                                             alignItems: 'center',
                                             borderWidth: 1,
-                                            borderColor: selectedShareFolder === f ? '#3b82f6' : '#334155'
+                                            borderColor: selectedShareFolder === f ? '#d4af37' : '#0a5c36'
                                         }}
                                         onPress={() => setSelectedShareFolder(f)}
                                     >
                                         <MaterialCommunityIcons 
                                             name={f === 'root' ? 'calendar-clock' : 'folder-outline'} 
                                             size={18} 
-                                            color={selectedShareFolder === f ? '#3b82f6' : '#94a3b8'} 
+                                            color={selectedShareFolder === f ? '#d4af37' : '#94a3b8'} 
                                             style={{ marginRight: 10 }}
                                         />
                                         <Text style={{ color: '#fff', fontWeight: selectedShareFolder === f ? 'bold' : 'normal', fontSize: 13 }}>
@@ -3237,7 +3228,7 @@ const handleConnectInvite = async () => {
 
                         {/* Progress Bar inside modal */}
                         {shareUploadState.active && (
-                            <View style={{ width: '100%', marginBottom: 15, backgroundColor: '#0f172a', padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#334155' }}>
+                            <View style={{ width: '100%', marginBottom: 15, backgroundColor: '#002e1a', padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#0a5c36' }}>
                                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                                     <Text style={{ color: '#fff', fontSize: 12, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={1} ellipsizeMode="middle">
                                         ({shareUploadState.current}/{shareUploadState.total}) {shareUploadState.currentFileName || 'Archivo'}
@@ -3255,12 +3246,12 @@ const handleConnectInvite = async () => {
                                 </View>
                                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                                     <Text style={{ color: '#94a3b8', fontSize: 11 }}>{shareUploadState.statusText || 'Subiendo...'}</Text>
-                                    <Text style={{ color: '#3b82f6', fontSize: 12, fontWeight: 'bold' }}>
+                                    <Text style={{ color: '#d4af37', fontSize: 12, fontWeight: 'bold' }}>
                                         {shareUploadState.overallPercent || shareUploadState.filePercent || 0}%
                                     </Text>
                                 </View>
-                                <View style={{ height: 6, backgroundColor: '#334155', borderRadius: 3, overflow: 'hidden' }}>
-                                    <View style={{ width: `${Math.min(100, Math.max(0, shareUploadState.overallPercent || shareUploadState.filePercent || 0))}%`, height: '100%', backgroundColor: '#3b82f6' }} />
+                                <View style={{ height: 6, backgroundColor: '#0a5c36', borderRadius: 3, overflow: 'hidden' }}>
+                                    <View style={{ width: `${Math.min(100, Math.max(0, shareUploadState.overallPercent || shareUploadState.filePercent || 0))}%`, height: '100%', backgroundColor: '#d4af37' }} />
                                 </View>
                                 <Text style={{ color: '#94a3b8', fontSize: 10, marginTop: 5 }}>
                                     {formatBytes(shareUploadState.fileLoadedBytes)} de {formatBytes(shareUploadState.fileTotalBytes)} ({shareUploadState.filePercent}%)
@@ -3272,7 +3263,7 @@ const handleConnectInvite = async () => {
                         {/* Action buttons */}
                         <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
                             <TouchableOpacity 
-                                style={[styles.button, { flex: 1, backgroundColor: '#334155' }]} 
+                                style={[styles.button, { flex: 1, backgroundColor: '#0a5c36' }]} 
                                 onPress={() => { setShowShareModal(false); resetShareIntent(); }}
                                 disabled={shareUploadState.active}
                             >
@@ -3293,7 +3284,7 @@ const handleConnectInvite = async () => {
 
         {/* Custom Gallery Picker Modal */}
         <Modal visible={galleryVisible} animationType="slide" onRequestClose={() => setGalleryVisible(false)}>
-          <View style={{ flex: 1, backgroundColor: '#0f172a', paddingTop: insets.top, paddingBottom: insets.bottom }}>
+          <View style={{ flex: 1, backgroundColor: '#002e1a', paddingTop: insets.top, paddingBottom: insets.bottom }}>
             <View style={styles.galleryHeader}>
               <TouchableOpacity onPress={() => setGalleryVisible(false)} style={{ padding: 10 }}>
                 <MaterialCommunityIcons name="close" size={24} color="#fff" />
@@ -3304,7 +3295,7 @@ const handleConnectInvite = async () => {
                 style={{ padding: 10, opacity: selectedGalleryIds.size > 0 ? 1 : 0.5 }}
                 disabled={selectedGalleryIds.size === 0}
               >
-                <Text style={{ color: '#3b82f6', fontSize: 16, fontWeight: 'bold' }}>
+                <Text style={{ color: '#d4af37', fontSize: 16, fontWeight: 'bold' }}>
                   Add {selectedGalleryIds.size > 0 ? `(${selectedGalleryIds.size})` : ''}
                 </Text>
               </TouchableOpacity>
@@ -3320,14 +3311,14 @@ const handleConnectInvite = async () => {
                     style={{ width: Dimensions.get('window').width / 3, height: Dimensions.get('window').width / 3, padding: 1 }}
                     onPress={() => toggleGalleryAsset(item.id)}
                   >
-                    <Image source={{ uri: item.uri }} style={{ width: '100%', height: '100%', backgroundColor: '#1e293b' }} />
+                    <Image source={{ uri: item.uri }} style={{ width: '100%', height: '100%', backgroundColor: '#004d2b' }} />
                     {item.mediaType === 'video' && (
                       <View style={{ position: 'absolute', bottom: 5, right: 5, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 4, borderRadius: 4 }}>
                         <Text style={{ color: '#fff', fontSize: 10 }}>{Math.round(item.duration)}s</Text>
                       </View>
                     )}
                     {isSelected && (
-                      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(59, 130, 246, 0.4)', borderWidth: 3, borderColor: '#3b82f6', justifyContent: 'center', alignItems: 'center' }}>
+                      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(212, 175, 55, 0.4)', borderWidth: 3, borderColor: '#d4af37', justifyContent: 'center', alignItems: 'center' }}>
                         <MaterialCommunityIcons name="check-circle" size={32} color="#fff" />
                       </View>
                     )}
@@ -3336,7 +3327,7 @@ const handleConnectInvite = async () => {
               }}
               onEndReached={() => loadGallery(true)}
               onEndReachedThreshold={0.5}
-              ListFooterComponent={galleryLoading ? <ActivityIndicator size="large" color="#3b82f6" style={{ margin: 20 }} /> : null}
+              ListFooterComponent={galleryLoading ? <ActivityIndicator size="large" color="#d4af37" style={{ margin: 20 }} /> : null}
             />
           </View>
         </Modal>
@@ -3368,7 +3359,7 @@ const handleConnectInvite = async () => {
                 <Text style={{ color: '#cbd5e1', fontSize: 12, fontWeight: 'bold', textTransform: 'uppercase', marginBottom: 6 }}>
                   Novedades del parche:
                 </Text>
-                <ScrollView style={{ maxHeight: 160, backgroundColor: '#0f172a', padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#334155', marginBottom: 18 }}>
+                <ScrollView style={{ maxHeight: 160, backgroundColor: '#002e1a', padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#0a5c36', marginBottom: 18 }}>
                   <Text style={{ color: '#94a3b8', fontSize: 13, lineHeight: 18 }}>
                     {updateInfo.releaseNotes}
                   </Text>
@@ -3420,7 +3411,7 @@ const handleConnectInvite = async () => {
                   ) : updateDownloadState.downloadedUri ? (
                     <>
                       <TouchableOpacity 
-                        style={[styles.button, { flex: 1, backgroundColor: '#334155' }]} 
+                        style={[styles.button, { flex: 1, backgroundColor: '#0a5c36' }]} 
                         onPress={() => setUpdateModalVisible(false)}
                         disabled={isInstalling}
                       >
@@ -3444,13 +3435,13 @@ const handleConnectInvite = async () => {
                   ) : (
                     <>
                       <TouchableOpacity 
-                        style={[styles.button, { flex: 1, backgroundColor: '#334155' }]} 
+                        style={[styles.button, { flex: 1, backgroundColor: '#0a5c36' }]} 
                         onPress={() => setUpdateModalVisible(false)}
                       >
                         <Text style={styles.buttonText}>Más tarde</Text>
                       </TouchableOpacity>
                       <TouchableOpacity 
-                        style={[styles.button, { flex: 1, backgroundColor: '#3b82f6' }]} 
+                        style={[styles.button, { flex: 1, backgroundColor: '#d4af37' }]} 
                         onPress={handleStartDownloadUpdate}
                       >
                         <Text style={styles.buttonText}>Actualizar</Text>
@@ -3476,9 +3467,9 @@ const getMapHtml = () => `
     <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
     <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
     <style>
-        body { padding: 0; margin: 0; background-color: #0f172a; }
+        body { padding: 0; margin: 0; background-color: #002e1a; }
         #map { height: 100vh; width: 100vw; }
-        .leaflet-container { background: #0f172a; }
+        .leaflet-container { background: #002e1a; }
     </style>
 </head>
 <body>
@@ -3574,7 +3565,7 @@ export function Thumbnail({ item, onPress, onLongPress, customWidth, showContext
                 {gpsBadge}
                 {isSelected && (
                     <View style={styles.selectedOverlay}>
-                        <MaterialCommunityIcons name="check-circle" size={24} color="#3b82f6" />
+                        <MaterialCommunityIcons name="check-circle" size={24} color="#d4af37" />
                     </View>
                 )}
             </TouchableOpacity>
@@ -3598,7 +3589,7 @@ export function Thumbnail({ item, onPress, onLongPress, customWidth, showContext
             )}
             {isSelected && (
                 <View style={styles.selectedOverlay}>
-                    <MaterialCommunityIcons name="check-circle" size={24} color="#3b82f6" />
+                    <MaterialCommunityIcons name="check-circle" size={24} color="#d4af37" />
                 </View>
             )}
         </TouchableOpacity>
@@ -3606,19 +3597,19 @@ export function Thumbnail({ item, onPress, onLongPress, customWidth, showContext
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0f172a' },
+  container: { flex: 1, backgroundColor: '#002e1a' },
   content: { padding: 30, justifyContent: 'center', flex: 1 },
   title: { fontSize: 28, fontWeight: 'bold', color: '#fff', marginBottom: 5 },
   subtitle: { fontSize: 16, color: '#94a3b8', marginBottom: 40 },
-  input: { backgroundColor: '#1e293b', borderRadius: 12, padding: 15, color: '#fff', marginBottom: 15, borderWidth: 1, borderColor: '#334155' },
-  inputPin: { backgroundColor: '#1e293b', borderRadius: 12, padding: 15, color: '#3b82f6', fontSize: 24, fontWeight: 'bold', textAlign: 'center', marginBottom: 25, borderWidth: 1, borderColor: '#3b82f6' },
-  button: { backgroundColor: '#3b82f6', borderRadius: 12, padding: 18, alignItems: 'center' },
+  input: { backgroundColor: '#004d2b', borderRadius: 12, padding: 15, color: '#fff', marginBottom: 15, borderWidth: 1, borderColor: '#0a5c36' },
+  inputPin: { backgroundColor: '#004d2b', borderRadius: 12, padding: 15, color: '#d4af37', fontSize: 24, fontWeight: 'bold', textAlign: 'center', marginBottom: 25, borderWidth: 1, borderColor: '#d4af37' },
+  button: { backgroundColor: '#d4af37', borderRadius: 12, padding: 18, alignItems: 'center' },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   buttonScan: { backgroundColor: '#10b981', borderRadius: 12, padding: 18, alignItems: 'center', marginBottom: 20 },
   buttonDisabled: { backgroundColor: '#475569' },
   errorText: { color: '#ef4444', marginBottom: 15, textAlign: 'center', fontWeight: 'bold' },
   avisoConexion: {
-    backgroundColor: '#1e293b',
+    backgroundColor: '#004d2b',
     padding: 12,
     marginHorizontal: 16,
     marginTop: 8,
@@ -3634,7 +3625,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   avisoConexionBoton: {
-    backgroundColor: '#3b82f6',
+    backgroundColor: '#d4af37',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 6,
@@ -3644,22 +3635,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingBottom: 15, borderBottomWidth: 1, borderBottomColor: '#1e293b' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingBottom: 15, borderBottomWidth: 1, borderBottomColor: '#004d2b' },
   headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
-  folderSelectorContainer: { borderBottomWidth: 1, borderBottomColor: '#1e293b' },
+  folderSelectorContainer: { borderBottomWidth: 1, borderBottomColor: '#004d2b' },
   folderSelector: { flexDirection: 'row', alignItems: 'center', padding: 10 },
-  addFolderBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#3b82f6', justifyContent: 'center', alignItems: 'center', marginLeft: 10 },
+  addFolderBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#d4af37', justifyContent: 'center', alignItems: 'center', marginLeft: 10 },
   addFolderText: { color: '#fff', fontSize: 20, fontWeight: 'bold' },
-  folderChip: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 20, backgroundColor: '#1e293b', marginRight: 10, borderWidth: 1, borderColor: '#334155' },
-  folderChipActive: { backgroundColor: '#3b82f6', borderColor: '#3b82f6' },
+  folderChip: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 20, backgroundColor: '#004d2b', marginRight: 10, borderWidth: 1, borderColor: '#0a5c36' },
+  folderChipActive: { backgroundColor: '#d4af37', borderColor: '#d4af37' },
   folderChipText: { color: '#94a3b8', fontSize: 13, fontWeight: '600' },
   folderChipTextActive: { color: '#fff' },
   filterBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, paddingBottom: 10 },
   filterLabel: { color: '#64748b', fontSize: 11, fontWeight: 'bold', marginRight: 10 },
-  filterOpt: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 4, backgroundColor: '#0f172a', marginRight: 5 },
-  filterOptActive: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 4, backgroundColor: '#1e293b', marginRight: 5 },
+  filterOpt: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 4, backgroundColor: '#002e1a', marginRight: 5 },
+  filterOptActive: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 4, backgroundColor: '#004d2b', marginRight: 5 },
   filterOptText: { color: '#475569', fontSize: 11 },
-  filterOptTextActive: { color: '#3b82f6', fontSize: 11, fontWeight: 'bold' },
+  filterOptTextActive: { color: '#d4af37', fontSize: 11, fontWeight: 'bold' },
   folderActions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 15, paddingBottom: 10 },
   folderPathText: { color: '#64748b', fontSize: 11 },
   deleteFolderBtn: { padding: 5 },
@@ -3689,7 +3680,7 @@ const styles = StyleSheet.create({
   emptyActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#3b82f6',
+    backgroundColor: '#d4af37',
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 8,
@@ -3697,7 +3688,7 @@ const styles = StyleSheet.create({
   emptyActionBtnSecondary: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#334155',
+    backgroundColor: '#0a5c36',
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 8,
@@ -3707,103 +3698,103 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  imageContainer: { margin: 2, width: ITEM_WIDTH, height: ITEM_WIDTH, borderRadius: 8, overflow: 'hidden', backgroundColor: '#1e293b' },
+  imageContainer: { margin: 2, width: ITEM_WIDTH, height: ITEM_WIDTH, borderRadius: 8, overflow: 'hidden', backgroundColor: '#004d2b' },
   thumbnail: { width: '100%', height: '100%' },
   gpsBadge: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(15,23,42,0.75)', borderRadius: 10, padding: 3, zIndex: 3 },
   statsContainer: { padding: 20, gap: 15 },
-  statCard: { backgroundColor: '#1e293b', padding: 20, borderRadius: 16, borderWidth: 1, borderColor: '#334155' },
+  statCard: { backgroundColor: '#004d2b', padding: 20, borderRadius: 16, borderWidth: 1, borderColor: '#0a5c36' },
   statLabel: { color: '#94a3b8', fontSize: 14, textTransform: 'uppercase', fontWeight: 'bold', marginBottom: 5 },
   statValue: { color: '#fff', fontSize: 32, fontWeight: 'bold' },
   statSub: { color: '#64748b', fontSize: 12, marginTop: 5 },
   logoutButton: { marginTop: 40, padding: 20, alignItems: 'center', borderWidth: 1, borderColor: '#ef4444', borderRadius: 12 },
   logoutText: { color: '#ef4444', fontWeight: 'bold' },
-  divider: { marginVertical: 20, alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#1e293b' },
-  dividerText: { backgroundColor: '#0f172a', paddingHorizontal: 10, position: 'absolute', top: -10, color: '#64748b', fontSize: 11, fontWeight: 'bold' },
+  divider: { marginVertical: 20, alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#004d2b' },
+  dividerText: { backgroundColor: '#002e1a', paddingHorizontal: 10, position: 'absolute', top: -10, color: '#64748b', fontSize: 11, fontWeight: 'bold' },
   scannerOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', alignItems: 'center' },
-  scannerBox: { width: 250, height: 250, borderWidth: 2, borderColor: '#3b82f6', borderRadius: 12 },
+  scannerBox: { width: 250, height: 250, borderWidth: 2, borderColor: '#d4af37', borderRadius: 12 },
   fabContainer: { position: 'absolute', right: 25, alignItems: 'center', zIndex: 999, elevation: 10 },
-  fab: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#3b82f6', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: {width:0,height:4}, shadowOpacity:0.3, shadowRadius:4, elevation:8, zIndex: 1000 },
+  fab: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#d4af37', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: {width:0,height:4}, shadowOpacity:0.3, shadowRadius:4, elevation:8, zIndex: 1000 },
   fabIcon: { fontSize: 28, color: '#fff' },
-  galleryHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 15, borderBottomWidth: 1, borderBottomColor: '#1e293b', backgroundColor: '#0f172a' },
+  galleryHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 15, borderBottomWidth: 1, borderBottomColor: '#004d2b', backgroundColor: '#002e1a' },
   modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center' },
-  modalClose: { position: 'absolute', right: 20, zIndex: 10, padding: 10, backgroundColor: '#1e293b', borderRadius: 8 },
+  modalClose: { position: 'absolute', right: 20, zIndex: 10, padding: 10, backgroundColor: '#004d2b', borderRadius: 8 },
   modalCloseText: { color: '#fff', fontWeight: 'bold' },
   modalImage: { width: '100%', height: '100%' },
-  modalImageContainer: { width: '90%', height: '70%', borderRadius: 12, overflow: 'hidden', backgroundColor: '#1e293b', justifyContent: 'center', alignItems: 'center' },
+  modalImageContainer: { width: '90%', height: '70%', borderRadius: 12, overflow: 'hidden', backgroundColor: '#004d2b', justifyContent: 'center', alignItems: 'center' },
   spinner: { position: 'absolute' },
   modalActionsRow: { flexDirection: 'row', gap: 15, position: 'absolute', width: '90%', justifyContent: 'center' },
-  modalSmallBtn: { flex: 1, maxWidth: 180, backgroundColor: '#3b82f6', padding: 18, borderRadius: 16, alignItems: 'center' },
-  modalActionCircle: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#3b82f6', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: {width:0,height:2}, shadowOpacity:0.3, shadowRadius:4, elevation:5 },
-  promptCard: { backgroundColor: '#1e293b', padding: 25, borderRadius: 16, width: '85%', borderWidth: 1, borderColor: '#334155' },
+  modalSmallBtn: { flex: 1, maxWidth: 180, backgroundColor: '#d4af37', padding: 18, borderRadius: 16, alignItems: 'center' },
+  modalActionCircle: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#d4af37', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: {width:0,height:2}, shadowOpacity:0.3, shadowRadius:4, elevation:5 },
+  promptCard: { backgroundColor: '#004d2b', padding: 25, borderRadius: 16, width: '85%', borderWidth: 1, borderColor: '#0a5c36' },
   promptTitle: { color: '#fff', fontSize: 18, fontWeight: 'bold', marginBottom: 20 },
   qrCard: { backgroundColor: '#fff', padding: 30, borderRadius: 24, width: '85%', alignItems: 'center' },
-  qrTitle: { fontSize: 22, fontWeight: 'bold', color: '#0f172a', marginBottom: 15 },
+  qrTitle: { fontSize: 22, fontWeight: 'bold', color: '#002e1a', marginBottom: 15 },
   qrText: { textAlign:'center', color:'#475569', marginBottom: 20 },
-  qrPin: { fontSize: 40, fontWeight: 'bold', color: '#3b82f6', letterSpacing: 5 },
-  filePlaceholder: { flex: 1, backgroundColor: '#1e293b', justifyContent: 'center', alignItems: 'center', padding: 10 },
+  qrPin: { fontSize: 40, fontWeight: 'bold', color: '#d4af37', letterSpacing: 5 },
+  filePlaceholder: { flex: 1, backgroundColor: '#004d2b', justifyContent: 'center', alignItems: 'center', padding: 10 },
   fileIcon: { fontSize: 32, marginBottom: 5 },
   fileNameText: { color: '#94a3b8', fontSize: 10, textAlign: 'center', fontWeight: 'bold' },
   videoOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'center', alignItems: 'center' },
   videoIcon: { color: '#fff', fontSize: 24, opacity: 0.8 },
-  selectedOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(59, 130, 246, 0.3)', justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: '#3b82f6', borderRadius: 8 },
-  unsupportedCard: { backgroundColor: '#1e293b', padding: 40, borderRadius: 20, alignItems: 'center', width: '80%' },
+  selectedOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(212, 175, 55, 0.3)', justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: '#d4af37', borderRadius: 8 },
+  unsupportedCard: { backgroundColor: '#004d2b', padding: 40, borderRadius: 20, alignItems: 'center', width: '80%' },
   unsupportedIcon: { fontSize: 64, marginBottom: 20 },
   unsupportedText: { color: '#fff', fontSize: 18, fontWeight: 'bold', textAlign: 'center' },
   unsupportedSub: { color: '#64748b', fontSize: 14, marginTop: 10, textAlign: 'center' },
-  contextTag: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(59, 130, 246, 0.9)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, maxWidth: '80%' },
+  contextTag: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(212, 175, 55, 0.9)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, maxWidth: '80%' },
   contextTagText: { color: '#fff', fontSize: 8, fontWeight: 'bold' },
   // Drawer Styles
   drawerContainer: { flex: 1, flexDirection: 'row' },
   drawerOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
-  drawerContent: { width: 280, height: '100%', backgroundColor: '#1e293b', paddingHorizontal: 25 },
+  drawerContent: { width: 280, height: '100%', backgroundColor: '#004d2b', paddingHorizontal: 25 },
   drawerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 40 },
   drawerTitle: { fontSize: 24, fontWeight: 'bold', color: '#fff' },
   drawerUserInfo: { marginBottom: 30 },
   drawerRoleLabel: { color: '#64748b', fontSize: 12, textTransform: 'uppercase', marginBottom: 5 },
   drawerRoleValue: { color: '#fff', fontSize: 18, fontWeight: 'bold' },
-  drawerDivider: { height: 1, backgroundColor: '#334155', marginBottom: 20 },
+  drawerDivider: { height: 1, backgroundColor: '#0a5c36', marginBottom: 20 },
   drawerItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 18, paddingHorizontal: 15, marginBottom: 8, backgroundColor: '#2d3748', borderRadius: 12 },
   drawerItemIcon: { marginRight: 15 },
   drawerItemText: { color: '#e2e8f0', fontSize: 16, fontWeight: 'bold' },
-  drawerFooter: { borderTopWidth: 1, borderTopColor: '#334155', paddingTop: 20, alignItems: 'center' },
+  drawerFooter: { borderTopWidth: 1, borderTopColor: '#0a5c36', paddingTop: 20, alignItems: 'center' },
   drawerFooterText: { color: '#475569', fontSize: 12 },
   // Stats Progress Bar
-  progressBarBg: { height: 8, backgroundColor: '#0f172a', borderRadius: 4, marginVertical: 10, overflow: 'hidden' },
+  progressBarBg: { height: 8, backgroundColor: '#002e1a', borderRadius: 4, marginVertical: 10, overflow: 'hidden' },
   progressBarFill: { height: '100%', borderRadius: 4 },
   // Extra
   promptSub: { color: '#94a3b8', fontSize: 14, marginBottom: 10 },
-  folderSelectItem: { flexDirection:'row', justifyContent:'space-between', padding: 15, backgroundColor: '#0f172a', borderRadius: 8, marginBottom: 8 },
-  folderSelectItemActive: { backgroundColor: '#3b82f6' },
+  folderSelectItem: { flexDirection:'row', justifyContent:'space-between', padding: 15, backgroundColor: '#002e1a', borderRadius: 8, marginBottom: 8 },
+  folderSelectItemActive: { backgroundColor: '#d4af37' },
   folderSelectItemText: { color: '#94a3b8' },
   folderSelectItemTextActive: { color: '#fff', fontWeight: 'bold' },
   
   // New Styles for Timeline & Folders
   typeMarkerContainer: { flexDirection: 'row', alignItems: 'center', width: '100%', paddingHorizontal: 15, marginVertical: 15 },
-  typeMarkerText: { color: '#64748b', fontSize: 12, fontWeight: 'bold', marginRight: 10, backgroundColor: '#0f172a', paddingRight: 10 },
-  typeMarkerLine: { flex: 1, height: 1, backgroundColor: '#1e293b' },
+  typeMarkerText: { color: '#64748b', fontSize: 12, fontWeight: 'bold', marginRight: 10, backgroundColor: '#002e1a', paddingRight: 10 },
+  typeMarkerLine: { flex: 1, height: 1, backgroundColor: '#004d2b' },
   
   rowContainer: { flexDirection: 'row' },
   rowItemsContainer: { flex: 1, flexDirection: 'row', justifyContent: 'flex-start' },
   
   sideMarkerContainer: { width: 45, alignItems: 'center', marginRight: 5 },
   sideMarkerContent: { alignItems: 'center', flex: 1 },
-  sideMarkerDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#3b82f6', marginTop: 10 },
+  sideMarkerDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#d4af37', marginTop: 10 },
   sideMarkerText: { color: '#94a3b8', fontSize: 10, fontWeight: 'bold', marginTop: 5, textAlign: 'center' },
-  sideMarkerLine: { width: 2, flex: 1, backgroundColor: '#1e293b', marginTop: 5 },
+  sideMarkerLine: { width: 2, flex: 1, backgroundColor: '#004d2b', marginTop: 5 },
   
-  folderCard: { margin: 2, borderRadius: 8, backgroundColor: '#1e293b', borderWidth: 1, borderColor: '#334155', justifyContent: 'center', alignItems: 'center', padding: 5 },
+  folderCard: { margin: 2, borderRadius: 8, backgroundColor: '#004d2b', borderWidth: 1, borderColor: '#0a5c36', justifyContent: 'center', alignItems: 'center', padding: 5 },
   folderCardTitle: { color: '#fff', fontSize: 12, fontWeight: 'bold', marginTop: 5, textAlign: 'center' },
   folderCardSub: { color: '#64748b', fontSize: 9, marginTop: 2 },
   
-  sortMenuBtn: { flexDirection: 'row', alignItems: 'center', marginLeft: 15, backgroundColor: '#1e293b', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: '#334155' },
+  sortMenuBtn: { flexDirection: 'row', alignItems: 'center', marginLeft: 15, backgroundColor: '#004d2b', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: '#0a5c36' },
   sortMenuBtnText: { color: '#94a3b8', fontSize: 11, fontWeight: 'bold' },
-  sortMenuDropdown: { position: 'absolute', top: 30, left: 100, backgroundColor: '#1e293b', borderRadius: 8, borderWidth: 1, borderColor: '#334155', padding: 5, zIndex: 100, elevation: 10, shadowColor: '#000', shadowOffset: {width: 0, height: 4}, shadowOpacity: 0.3, shadowRadius: 4 },
+  sortMenuDropdown: { position: 'absolute', top: 30, left: 100, backgroundColor: '#004d2b', borderRadius: 8, borderWidth: 1, borderColor: '#0a5c36', padding: 5, zIndex: 100, elevation: 10, shadowColor: '#000', shadowOffset: {width: 0, height: 4}, shadowOpacity: 0.3, shadowRadius: 4 },
   sortMenuItem: { flexDirection: 'row', alignItems: 'center', padding: 10, minWidth: 120 },
   sortMenuItemText: { color: '#cbd5e1', fontSize: 12, fontWeight: 'bold' },
   
   // Navigation & Info Styles
-  navBtnLeft: { position: 'absolute', left: 10, top: '45%', zIndex: 10, padding: 10, backgroundColor: 'rgba(30, 41, 59, 0.6)', borderRadius: 30 },
-  navBtnRight: { position: 'absolute', right: 10, top: '45%', zIndex: 10, padding: 10, backgroundColor: 'rgba(30, 41, 59, 0.6)', borderRadius: 30 },
+  navBtnLeft: { position: 'absolute', left: 10, top: '45%', zIndex: 10, padding: 10, backgroundColor: 'rgba(0, 46, 26, 0.6)', borderRadius: 30 },
+  navBtnRight: { position: 'absolute', right: 10, top: '45%', zIndex: 10, padding: 10, backgroundColor: 'rgba(0, 46, 26, 0.6)', borderRadius: 30 },
   infoLabel: { color: '#64748b', fontSize: 12, textTransform: 'uppercase', fontWeight: 'bold', marginBottom: 2 },
   infoValue: { color: '#fff', fontSize: 16 },
   
@@ -3811,7 +3802,68 @@ const styles = StyleSheet.create({
   versionBadge: { backgroundColor: '#1e3a8a', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12, borderWidth: 1, borderColor: '#38bdf8' },
   versionBadgeText: { color: '#38bdf8', fontSize: 11, fontWeight: 'bold' },
 
-  uploadMenu: { position: 'absolute', bottom: 70, right: 0, backgroundColor: '#1e293b', borderRadius: 12, padding: 8, borderWidth: 1, borderColor: '#334155', elevation: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 3.84, minWidth: 160, zIndex: 1001 },
+bottomNav: {
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  bottom: 0,
+  flexDirection: 'row',
+  alignItems: 'flex-end',
+  justifyContent: 'space-around',
+  backgroundColor: '#002e1a',
+  borderTopWidth: 1,
+  borderTopColor: 'rgba(212, 175, 55, 0.25)',
+  paddingTop: 8,
+  paddingHorizontal: 6,
+  elevation: 12,
+  shadowColor: '#000',
+  shadowOffset: { width: 0, height: -2 },
+  shadowOpacity: 0.25,
+  shadowRadius: 6,
+},
+bottomNavItem: {
+  flex: 1,
+  alignItems: 'center',
+  justifyContent: 'center',
+  paddingVertical: 4,
+},
+bottomNavUploadSlot: {
+  flex: 1,
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+  marginTop: -20,
+  paddingBottom: 4,
+},
+bottomNavUploadBtn: {
+  width: 48,
+  height: 48,
+  borderRadius: 24,
+  backgroundColor: '#d4af37',
+  alignItems: 'center',
+  justifyContent: 'center',
+  borderWidth: 3,
+  borderColor: '#002e1a',
+  elevation: 6,
+  shadowColor: '#000',
+  shadowOffset: { width: 0, height: 2 },
+  shadowOpacity: 0.3,
+  shadowRadius: 4,
+},
+bottomNavUploadBtnActive: {
+  borderColor: '#f3d97d',
+},
+bottomNavLabel: {
+  fontSize: 11,
+  fontWeight: '500',
+  color: '#a7c4b5',
+  marginTop: 2,
+},
+bottomNavLabelActive: {
+  color: '#d4af37',
+  fontWeight: '700',
+},
+
+  uploadMenu: { position: 'absolute', bottom: 70, right: 0, backgroundColor: '#004d2b', borderRadius: 12, padding: 8, borderWidth: 1, borderColor: '#0a5c36', elevation: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 3.84, minWidth: 160, zIndex: 1001 },
   uploadMenuItem: { flexDirection: 'row', alignItems: 'center', padding: 12, gap: 10 },
   uploadMenuText: { color: '#fff', fontSize: 14, fontWeight: '500' },
 });
