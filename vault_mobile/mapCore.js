@@ -150,6 +150,188 @@ function formatRangoFechas(desde, hasta) {
   return `${fDesde} \u2013 ${fHasta}`;
 }
 
+function clavePeriodo(item) {
+  if (!item || typeof item.timestamp !== 'string') return null;
+  const ts = item.timestamp.trim();
+  if (ts.length < 10) return null;
+  const yyyy = ts.slice(0, 4);
+  const mm = ts.slice(5, 7);
+  const dd = ts.slice(8, 10);
+  const sep1 = ts.charAt(4);
+  const sep2 = ts.charAt(7);
+  if (sep1 !== '-' || sep2 !== '-') return null;
+  if (!/^\d{4}$/.test(yyyy) || !/^\d{2}$/.test(mm) || !/^\d{2}$/.test(dd)) return null;
+  const mesNum = parseInt(mm, 10);
+  const diaNum = parseInt(dd, 10);
+  if (mesNum < 1 || mesNum > 12 || diaNum < 1 || diaNum > 31) return null;
+  return `${yyyy}-${mm}`;
+}
+
+function periodosDisponibles(items) {
+  const mapa = {};
+  let sinFecha = 0;
+  if (!Array.isArray(items)) {
+    return { periodos: [], sinFecha: 0 };
+  }
+  for (const item of items) {
+    const cp = clavePeriodo(item);
+    if (!cp) {
+      sinFecha++;
+    } else {
+      if (!mapa[cp]) {
+        mapa[cp] = 0;
+      }
+      mapa[cp]++;
+    }
+  }
+  const claves = Object.keys(mapa).sort();
+  const periodos = claves.map(clave => {
+    const anio = clave.slice(0, 4);
+    const mm = clave.slice(5, 7);
+    const mesIndex = parseInt(mm, 10) - 1;
+    const nombreMes = MESES_ES[mesIndex] || mm;
+    const etiqueta = `${nombreMes} ${anio}`;
+    return {
+      clave,
+      anio,
+      mes: mm,
+      etiqueta,
+      count: mapa[clave]
+    };
+  });
+  return { periodos, sinFecha };
+}
+
+function chipsCarpetas(items, privateFolder = null) {
+  const lista = Array.isArray(items) ? items.filter((item) => item != null) : [];
+  const tienePrivada = typeof privateFolder === 'string' && privateFolder.length > 0;
+  let countMia = 0;
+  let countSinUbicacion = 0;
+  const compartidas = new Map();
+
+  for (const item of lista) {
+    const ctx = item.context;
+
+    if (tienePrivada && ctx === privateFolder) {
+      countMia++;
+    } else if (
+      typeof ctx === 'string' &&
+      ctx !== '' &&
+      ctx !== 'root' &&
+      !ctx.startsWith('privado_')
+    ) {
+      compartidas.set(ctx, (compartidas.get(ctx) || 0) + 1);
+    }
+
+    if (!isValidGps(item.gps)) {
+      countSinUbicacion++;
+    }
+  }
+
+  const chips = [{ id: 'todo', label: 'Todo', count: lista.length }];
+
+  if (tienePrivada) {
+    chips.push({ id: 'mia', label: 'Mi timeline', count: countMia });
+  }
+
+  const nombresCompartidas = Array.from(compartidas.keys()).sort((a, b) =>
+    a.localeCompare(b, 'es')
+  );
+  for (const nombre of nombresCompartidas) {
+    chips.push({ id: nombre, label: nombre, count: compartidas.get(nombre) });
+  }
+
+  chips.push({ id: 'sin-ubicacion', label: 'Sin ubicación', count: countSinUbicacion });
+
+  return chips;
+}
+
+function filtrarItemsMapa(items, opciones = {}) {
+  if (!Array.isArray(items)) return [];
+  const { chip = 'todo', privateFolder = null, periodo = null } = opciones || {};
+  const chipActivo = chip == null ? 'todo' : chip;
+  const tienePrivada = typeof privateFolder === 'string' && privateFolder.length > 0;
+
+  return items.filter((item) => {
+    if (item == null) return false;
+
+    if (chipActivo === 'mia') {
+      if (!tienePrivada || item.context !== privateFolder) return false;
+    } else if (chipActivo === 'sin-ubicacion') {
+      if (isValidGps(item.gps)) return false;
+    } else if (chipActivo !== 'todo') {
+      if (item.context !== chipActivo) return false;
+    }
+
+    if (periodo !== null && periodo !== undefined && periodo !== '') {
+      const p = clavePeriodo(item);
+      if (periodo === 'sin-fecha') {
+        if (p !== 'sin-fecha' && p) return false;
+      } else if (p !== periodo) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+}
+function agruparPorDia(items) {
+  const arr = Array.isArray(items) ? items : [];
+  const mapaDias = {};
+  const sinFechaItems = [];
+
+  for (const item of arr) {
+    if (!item) continue;
+    const ts = typeof item.timestamp === 'string' ? item.timestamp.trim() : '';
+    if (ts.length >= 10 && ts.charAt(4) === '-' && ts.charAt(7) === '-') {
+      const dayStr = ts.slice(0, 10);
+      const yyyy = dayStr.slice(0, 4);
+      const mm = dayStr.slice(5, 7);
+      const dd = dayStr.slice(8, 10);
+      if (/^\d{4}$/.test(yyyy) && /^\d{2}$/.test(mm) && /^\d{2}$/.test(dd)) {
+        const mesNum = parseInt(mm, 10);
+        const diaNum = parseInt(dd, 10);
+        if (mesNum >= 1 && mesNum <= 12 && diaNum >= 1 && diaNum <= 31) {
+          if (!mapaDias[dayStr]) {
+            mapaDias[dayStr] = [];
+          }
+          mapaDias[dayStr].push(item);
+          continue;
+        }
+      }
+    }
+    sinFechaItems.push(item);
+  }
+
+  const diasOrdenados = Object.keys(mapaDias).sort((a, b) => b.localeCompare(a));
+  const resultado = diasOrdenados.map(day => {
+    const grupoItems = mapaDias[day];
+    grupoItems.sort((a, b) => {
+      const tsa = typeof a.timestamp === 'string' ? a.timestamp : '';
+      const tsb = typeof b.timestamp === 'string' ? b.timestamp : '';
+      return tsb.localeCompare(tsa);
+    });
+    return {
+      day,
+      items: grupoItems
+    };
+  });
+
+  if (sinFechaItems.length > 0) {
+    sinFechaItems.sort((a, b) => {
+      const tsa = typeof a.timestamp === 'string' ? a.timestamp : '';
+      const tsb = typeof b.timestamp === 'string' ? b.timestamp : '';
+      return tsb.localeCompare(tsa);
+    });
+    resultado.push({
+      day: 'Sin fecha',
+      items: sinFechaItems
+    });
+  }
+
+  return resultado;
+}
+
 module.exports = {
   TILE_SIZE,
   DEFAULT_CELL_PX,
@@ -157,5 +339,10 @@ module.exports = {
   isValidGps,
   clusterItems,
   resumenLugar,
-  formatRangoFechas
+  formatRangoFechas,
+  clavePeriodo,
+  periodosDisponibles,
+  chipsCarpetas,
+  filtrarItemsMapa,
+  agruparPorDia
 };

@@ -116,6 +116,27 @@ class TestMapaClusters(unittest.TestCase):
         self.assertEqual(res["rango"], "ago 2025 \u2013 ene 2026")
         self.assertEqual(res["sinFecha"], "Sin fecha")
 
+    def test_06_chips_y_filtrar(self):
+        js = """
+        const items = [
+            { id: 'a', context: 'privado_francisco', timestamp: '2026-12-25T10:00:00Z', gps: { lat: 41, lon: 2 } },
+            { id: 'b', context: 'Familia', timestamp: '2025-08-01T10:00:00Z', gps: { lat: 41, lon: 2 } },
+            { id: 'c', context: 'privado_otra', timestamp: '2025-08-02T10:00:00Z', gps: { lat: 41, lon: 2 } },
+            { id: 'd', context: 'root', timestamp: '2026-12-01T10:00:00Z', gps: null },
+        ];
+        const chips = mapCore.chipsCarpetas(items, 'privado_francisco');
+        const mia = mapCore.filtrarItemsMapa(items, { chip: 'mia', privateFolder: 'privado_francisco' }).map(i => i.id);
+        const familia = mapCore.filtrarItemsMapa(items, { chip: 'Familia', privateFolder: 'privado_francisco' }).map(i => i.id);
+        const sin = mapCore.filtrarItemsMapa(items, { chip: 'sin-ubicacion', privateFolder: 'privado_francisco' }).map(i => i.id);
+        return { chips, mia, familia, sin };
+        """
+        res = self.run_node_snippet(js)
+        self.assertEqual([c["id"] for c in res["chips"]], ["todo", "mia", "Familia", "sin-ubicacion"])
+        self.assertEqual([c["count"] for c in res["chips"]], [4, 1, 1, 1])
+        self.assertEqual(res["mia"], ["a"])
+        self.assertEqual(res["familia"], ["b"])
+        self.assertEqual(res["sin"], ["d"])
+
     def test_05_static_app_structure(self):
         if not os.path.exists(self.app_path):
             self.skipTest("vault_mobile/App.js no encontrado en esta parte")
