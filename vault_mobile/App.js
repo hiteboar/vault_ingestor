@@ -32,12 +32,14 @@ import * as MediaLibrary from 'expo-media-library';
 import * as api from './api';
 import { QrCode } from './qr';
 import * as uploadQueue from './uploadQueue';
+import * as SecureStore from 'expo-secure-store';
 import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
 const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
 const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, periodosDisponibles, agruparPorDia } = require('./mapCore');
 const { fechaHumana, lugarHumano, carpetaHumana, destinoSubida, miniaturaSubida, progresoHumano } = require('./previewCore');
 const { iniciales, colorAvatar, etiquetaRol, agruparPersonas, pasosInvitar, resumenCompartida, chipMapaCarpeta } = require('./familiaCore');
+const { CLAVE_ULTIMA_COMPROBACION, debeComprobarAuto, textoEstadoActualizacion } = require('./updatePolicy');
 import { AppState } from 'react-native';
 import { Linking, Share } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
@@ -625,6 +627,8 @@ useEffect(() => {
   const [updateInfo, setUpdateInfo] = useState(null);
   const [updateModalVisible, setUpdateModalVisible] = useState(false);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateEstado, setUpdateEstado] = useState('sin-comprobar');
+  const [updateUltima, setUpdateUltima] = useState(null);
   const [isInstalling, setIsInstalling] = useState(false);
   const installingRef = React.useRef(false);
   const [updateDownloadState, setUpdateDownloadState] = useState({
@@ -639,27 +643,45 @@ useEffect(() => {
   const handleCheckUpdate = async (manual = false) => {
     if (isCheckingUpdate) return;
     setIsCheckingUpdate(true);
+    setUpdateEstado('buscando');
     try {
       const result = await updater.checkForUpdate(APP_VERSION);
+      const ahoraMs = Date.now();
+      try {
+        await SecureStore.setItemAsync(CLAVE_ULTIMA_COMPROBACION, String(ahoraMs));
+      } catch (_) {}
+      setUpdateUltima(ahoraMs);
+
       if (result.hasUpdate) {
         setUpdateInfo(result);
-        setUpdateModalVisible(true);
-      } else if (manual) {
-        if (result.error) {
+        setUpdateEstado('nueva');
+        if (manual) {
+          setUpdateModalVisible(true);
+        }
+      } else if (result.error) {
+        setUpdateEstado('error');
+        if (manual) {
           Alert.alert('Actualizaciones', result.error);
-        } else if (result.hasNewerVersion && !result.hasApkAsset) {
-          Alert.alert(
-            'Nueva versión detectada',
-            `Se ha publicado la versión ${result.latestVersion}, pero aún no tiene el archivo APK adjunto en GitHub Releases.`
-          );
-        } else {
-          Alert.alert(
-            'Actualizaciones',
-            `¡Estás al día! Vault Mobile v${APP_VERSION} es la versión más reciente.`
-          );
+        }
+      } else {
+        setUpdateInfo(null);
+        setUpdateEstado('al-dia');
+        if (manual) {
+          if (result.hasNewerVersion && !result.hasApkAsset) {
+            Alert.alert(
+              'Nueva versión detectada',
+              `Se ha publicado la versión ${result.latestVersion}, pero aún no tiene el archivo APK adjunto en GitHub Releases.`
+            );
+          } else {
+            Alert.alert(
+              'Actualizaciones',
+              `¡Estás al día! Vault Mobile v${APP_VERSION} es la versión más reciente.`
+            );
+          }
         }
       }
     } catch (e) {
+      setUpdateEstado('error');
       if (manual) Alert.alert('Error', 'No se pudo comprobar la actualización: ' + e.message);
     } finally {
       setIsCheckingUpdate(false);
@@ -800,11 +822,26 @@ useEffect(() => {
 
   useEffect(() => {
     checkConnection();
-    // Silent update check in background 3s after startup
-    const updateTimer = setTimeout(() => {
-      handleCheckUpdate(false);
+    let activo = true;
+    // Silent update check in background 3s after startup (max 1/dia)
+    const updateTimer = setTimeout(async () => {
+      let ultimaRaw = null;
+      try {
+        ultimaRaw = await SecureStore.getItemAsync(CLAVE_ULTIMA_COMPROBACION);
+      } catch (_) {}
+      if (!activo) return;
+      const ultimaNum = ultimaRaw ? Number(ultimaRaw) : NaN;
+      if (Number.isFinite(ultimaNum) && ultimaNum > 0) {
+        setUpdateUltima(ultimaNum);
+      }
+      if (debeComprobarAuto(ultimaRaw, Date.now())) {
+        handleCheckUpdate(false);
+      }
     }, 3000);
-    return () => clearTimeout(updateTimer);
+    return () => {
+      activo = false;
+      clearTimeout(updateTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -2948,6 +2985,74 @@ useEffect(() => {
 })()
       : (
         <View style={styles.statsContainer}>
+          {/* App Updates Card */}
+          <View style={styles.statCard}>
+             <View style={{flexDirection:'row', alignItems:'center', justifyContent:'space-between', marginBottom: 10}}>
+                <View style={{flexDirection:'row', alignItems:'center'}}>
+                   <MaterialCommunityIcons name="cellphone-arrow-down" size={22} color="#38bdf8" style={{marginRight:8}} />
+                   <Text style={styles.statLabel}>Actualizaciones App</Text>
+                </View>
+                <View style={styles.versionBadge}>
+                   <Text style={styles.versionBadgeText}>v{APP_VERSION}</Text>
+                </View>
+             </View>
+
+             <Text style={[styles.statSub, {marginTop: 0, marginBottom: 4}]}>
+                {textoEstadoActualizacion(updateEstado, APP_VERSION, updateInfo?.latestVersion)}
+             </Text>
+             <Text style={[styles.statSub, {marginTop: 0, marginBottom: 12, fontSize: 12}]}>
+                {updateUltima
+                  ? `Última comprobación: ${formatDeviceActivity(new Date(updateUltima).toISOString())}`
+                  : 'Última comprobación: nunca'}
+             </Text>
+
+             {updateInfo?.hasUpdate && (
+                <View style={{ backgroundColor: '#002e1a', borderWidth: 1, borderColor: '#d4af37', borderRadius: 8, padding: 10, marginBottom: 12 }}>
+                   <Text style={{ color: '#d4af37', fontSize: 13, fontWeight: '600', marginBottom: 8 }}>
+                      Nueva versión {updateInfo.latestVersion} disponible
+                   </Text>
+                   <TouchableOpacity
+                      style={[styles.button, { paddingVertical: 10, backgroundColor: '#10b981' }]}
+                      onPress={() => setUpdateModalVisible(true)}
+                      accessibilityLabel="Ver e instalar actualización"
+                   >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
+                         <MaterialCommunityIcons
+                            name="arrow-down-bold-circle-outline"
+                            size={18}
+                            color="#fff"
+                            style={{ marginRight: 6 }}
+                         />
+                         <Text style={[styles.buttonText, { fontSize: 13 }]}>Ver e instalar</Text>
+                      </View>
+                   </TouchableOpacity>
+                </View>
+             )}
+
+             <TouchableOpacity
+                style={[styles.button, {paddingVertical: 12, backgroundColor: '#d4af37'}]}
+                onPress={() => handleCheckUpdate(true)}
+                disabled={isCheckingUpdate}
+                accessibilityLabel="Buscar actualizaciones"
+             >
+                {isCheckingUpdate ? (
+                   <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                   <View style={{flexDirection:'row', alignItems:'center', justifyContent:'center'}}>
+                      <MaterialCommunityIcons
+                         name="refresh"
+                         size={18}
+                         color="#fff"
+                         style={{marginRight: 6}}
+                      />
+                      <Text style={[styles.buttonText, {fontSize: 14}]}>
+                         Buscar actualizaciones
+                      </Text>
+                   </View>
+                )}
+             </TouchableOpacity>
+          </View>
+
           {role === 'admin' && (
             <View style={styles.statCard}>
               <Text style={styles.statLabel}>Familia</Text>
@@ -3011,47 +3116,6 @@ useEffect(() => {
              </View>
              <Text style={styles.statValue}>{status?.vault?.file_count || 0}</Text>
              <Text style={styles.statSub}>Total: {formatBytes(status?.vault?.total_size || 0)}</Text>
-          </View>
-
-          {/* App Updates Card */}
-          <View style={styles.statCard}>
-             <View style={{flexDirection:'row', alignItems:'center', justifyContent:'space-between', marginBottom: 10}}>
-                <View style={{flexDirection:'row', alignItems:'center'}}>
-                   <MaterialCommunityIcons name="cellphone-arrow-down" size={22} color="#38bdf8" style={{marginRight:8}} />
-                   <Text style={styles.statLabel}>Actualizaciones App</Text>
-                </View>
-                <View style={styles.versionBadge}>
-                   <Text style={styles.versionBadgeText}>v{APP_VERSION}</Text>
-                </View>
-             </View>
-
-             <Text style={[styles.statSub, {marginTop: 0, marginBottom: 12}]}>
-                {updateInfo?.hasUpdate 
-                  ? `¡Nueva versión ${updateInfo.latestVersion} disponible!` 
-                  : `Versión instalada: v${APP_VERSION} (Android)`}
-             </Text>
-
-             <TouchableOpacity 
-                style={[styles.button, {paddingVertical: 12, backgroundColor: updateInfo?.hasUpdate ? '#10b981' : '#d4af37'}]} 
-                onPress={() => updateInfo?.hasUpdate ? setUpdateModalVisible(true) : handleCheckUpdate(true)}
-                disabled={isCheckingUpdate}
-             >
-                {isCheckingUpdate ? (
-                   <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                   <View style={{flexDirection:'row', alignItems:'center', justifyContent:'center'}}>
-                      <MaterialCommunityIcons 
-                         name={updateInfo?.hasUpdate ? "arrow-down-bold-circle-outline" : "refresh"} 
-                         size={18} 
-                         color="#fff" 
-                         style={{marginRight: 6}}
-                      />
-                      <Text style={[styles.buttonText, {fontSize: 14}]}>
-                         {updateInfo?.hasUpdate ? 'Ver e Instalar Actualización' : 'Buscar Actualizaciones'}
-                      </Text>
-                   </View>
-                )}
-             </TouchableOpacity>
           </View>
 
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
@@ -3363,11 +3427,27 @@ useEffect(() => {
       if (role === 'admin') cargarPersonas();
     }}
   >
-    <MaterialCommunityIcons
-      name={tab === 'familia' ? 'cog' : 'cog-outline'}
-      size={22}
-      color={tab === 'familia' ? '#d4af37' : '#a7c4b5'}
-    />
+    <View style={{ position: 'relative' }}>
+      <MaterialCommunityIcons
+        name={tab === 'familia' ? 'cog' : 'cog-outline'}
+        size={22}
+        color={tab === 'familia' ? '#d4af37' : '#a7c4b5'}
+      />
+      {updateInfo?.hasUpdate && (
+        <View
+          accessibilityLabel="Actualización disponible"
+          style={{
+            position: 'absolute',
+            top: -2,
+            right: -4,
+            width: 8,
+            height: 8,
+            borderRadius: 4,
+            backgroundColor: '#d4af37',
+          }}
+        />
+      )}
+    </View>
     <Text style={[styles.bottomNavLabel, tab === 'familia' && styles.bottomNavLabelActive]}>
       Ajustes
     </Text>
