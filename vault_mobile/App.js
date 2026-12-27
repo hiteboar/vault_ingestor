@@ -47,7 +47,7 @@ import { Linking, Share } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
 import * as Notifications from 'expo-notifications';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 
 const getDeviceName = () => {
   try {
