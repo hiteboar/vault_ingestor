@@ -75,7 +75,9 @@ class TestActualizaciones(unittest.TestCase):
             claveTipo: typeof updatePolicy.CLAVE_ULTIMA_COMPROBACION,
             claveNoVacia: typeof updatePolicy.CLAVE_ULTIMA_COMPROBACION === 'string' && updatePolicy.CLAVE_ULTIMA_COMPROBACION.length > 0,
             claveValidaSecureStore: /^[A-Za-z0-9._-]+$/.test(updatePolicy.CLAVE_ULTIMA_COMPROBACION),
-            tieneDebeComprobar: typeof updatePolicy.debeComprobarAuto === 'function',
+            claveAvisadaValida: /^[A-Za-z0-9._-]+$/.test(updatePolicy.CLAVE_VERSION_AVISADA || ''),
+            tieneDebeAvisar: typeof updatePolicy.debeAvisarVersion === 'function',
+            tieneNormalizar: typeof updatePolicy.normalizarVersion === 'function',
             tieneTextoEstado: typeof updatePolicy.textoEstadoActualizacion === 'function',
         };
         """
@@ -83,49 +85,33 @@ class TestActualizaciones(unittest.TestCase):
         self.assertEqual(res['claveTipo'], 'string')
         self.assertTrue(res['claveNoVacia'])
         self.assertTrue(res['claveValidaSecureStore'])
-        self.assertTrue(res['tieneDebeComprobar'])
+        self.assertTrue(res['claveAvisadaValida'])
+        self.assertTrue(res['tieneDebeAvisar'])
+        self.assertTrue(res['tieneNormalizar'])
         self.assertTrue(res['tieneTextoEstado'])
 
-    def test_02_debe_comprobar_auto_sin_fecha_o_corrupta(self):
+    def test_02_debe_avisar_version_una_vez_por_version(self):
         code = """
-        const ahora = 1700000000000;
         return {
-            nulo: updatePolicy.debeComprobarAuto(null, ahora),
-            indefinido: updatePolicy.debeComprobarAuto(undefined, ahora),
-            vacio: updatePolicy.debeComprobarAuto('', ahora),
-            textoCorrupto: updatePolicy.debeComprobarAuto('no-es-fecha', ahora),
-            nan: updatePolicy.debeComprobarAuto(NaN, ahora),
-            cero: updatePolicy.debeComprobarAuto(0, ahora),
-            negativo: updatePolicy.debeComprobarAuto(-500, ahora),
-            booleano: updatePolicy.debeComprobarAuto(true, ahora),
+            ausente: updatePolicy.debeAvisarVersion(null, '1.4.3'),
+            vacia: updatePolicy.debeAvisarVersion('', '1.4.3'),
+            igual: updatePolicy.debeAvisarVersion('1.4.3', '1.4.3'),
+            igualConV: updatePolicy.debeAvisarVersion('v1.4.3', '1.4.3'),
+            distinta: updatePolicy.debeAvisarVersion('1.4.2', 'v1.4.3'),
+            nuevaVacia: updatePolicy.debeAvisarVersion('1.4.2', ''),
+            nuevaNula: updatePolicy.debeAvisarVersion('1.4.2', null),
+            normalizada: updatePolicy.normalizarVersion(' v1.4.3 '),
         };
         """
         res = self.run_node(code)
-        for caso, valor in res.items():
-            self.assertTrue(valor, f"Se esperaba true para caso {caso}")
-
-    def test_03_debe_comprobar_auto_max_una_vez_al_dia_y_reloj_atrasado(self):
-        code = """
-        const DIA = 24 * 60 * 60 * 1000;
-        const base = 1700000000000;
-        return {
-            relojAtrasado: updatePolicy.debeComprobarAuto(base, base - 60000),
-            mismoInstante: updatePolicy.debeComprobarAuto(base, base),
-            menosDeUnDia: updatePolicy.debeComprobarAuto(base, base + DIA - 1),
-            exactamenteUnDia: updatePolicy.debeComprobarAuto(base, base + DIA),
-            masDeUnDia: updatePolicy.debeComprobarAuto(base, base + DIA + 3600000),
-            stringMenosDeUnDia: updatePolicy.debeComprobarAuto(String(base), base + 3600000),
-            stringMasDeUnDia: updatePolicy.debeComprobarAuto(String(base), base + DIA),
-        };
-        """
-        res = self.run_node(code)
-        self.assertFalse(res['relojAtrasado'])
-        self.assertFalse(res['mismoInstante'])
-        self.assertFalse(res['menosDeUnDia'])
-        self.assertTrue(res['exactamenteUnDia'])
-        self.assertTrue(res['masDeUnDia'])
-        self.assertFalse(res['stringMenosDeUnDia'])
-        self.assertTrue(res['stringMasDeUnDia'])
+        self.assertTrue(res['ausente'])
+        self.assertTrue(res['vacia'])
+        self.assertFalse(res['igual'])
+        self.assertFalse(res['igualConV'])
+        self.assertTrue(res['distinta'])
+        self.assertFalse(res['nuevaVacia'])
+        self.assertFalse(res['nuevaNula'])
+        self.assertEqual(res['normalizada'], '1.4.3')
 
     def test_04_texto_estado_actualizacion_todos_los_estados(self):
         code = """
@@ -153,7 +139,10 @@ class TestActualizaciones(unittest.TestCase):
         self.assertIn("expo-secure-store", app_content)
         self.assertIn("SecureStore.getItemAsync(CLAVE_ULTIMA_COMPROBACION)", app_content)
         self.assertIn("SecureStore.setItemAsync(CLAVE_ULTIMA_COMPROBACION", app_content)
-        self.assertIn("debeComprobarAuto(", app_content)
+        self.assertIn("SecureStore.getItemAsync(CLAVE_VERSION_AVISADA)", app_content)
+        self.assertIn("SecureStore.setItemAsync(CLAVE_VERSION_AVISADA", app_content)
+        self.assertIn("debeAvisarVersion(", app_content)
+        self.assertNotIn("debeComprobarAuto", app_content)
         self.assertIn("textoEstadoActualizacion(", app_content)
 
     def test_06_estatico_app_js_sin_modal_en_auto(self):
