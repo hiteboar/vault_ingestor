@@ -164,13 +164,18 @@ class TestRedisenoFase5(unittest.TestCase):
     def test_08_estatico_app_js_personas_dispositivos_y_resumen(self):
         app_content = self.app_path.read_text(encoding='utf-8')
         self.assertIn('Personas y dispositivos', app_content)
-        self.assertIn('resumenCompartida', app_content)
 
-    def test_09_estatico_app_js_nueva_carpeta_rejilla_mapa(self):
+    def test_09_estatico_app_js_sin_bloque_compartidas(self):
         app_content = self.app_path.read_text(encoding='utf-8')
+        self.assertNotIn('>Compartidas<', app_content)
+        self.assertNotIn('+ Nueva carpeta', app_content)
+        self.assertNotIn('Rejilla', app_content)
+        self.assertIn('addFolderBtn', app_content)
+        self.assertIn('folderActions', app_content)
+        self.assertIn("currentFolder !== 'root'", app_content)
+        self.assertIn('>Mapa<', app_content)
+        self.assertIn('Compartir', app_content)
         self.assertIn('Nueva carpeta', app_content)
-        self.assertIn('Rejilla', app_content)
-        self.assertIn('Mapa', app_content)
 
     def test_10_estatico_app_js_compartir_y_chip_mapa(self):
         app_content = self.app_path.read_text(encoding='utf-8')
