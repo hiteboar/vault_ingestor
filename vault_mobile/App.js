@@ -40,7 +40,7 @@ const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, agrupa
 const { ZOOM_TOP_PX, alturaPanel, PANEL_BOTTOM, GAP, OVERLAY_TOP } = require('./mapLayoutCore');
 const { TILE_URL_TEMPLATE, ATRIBUCION_MAPA, MAX_ZOOM_MAPA, tileUrl, userAgentMapa } = require('./tileCore');
 const { fechaHumana, lugarHumano, carpetaHumana, destinoSubida, miniaturaSubida, progresoHumano } = require('./previewCore');
-const { iniciales, colorAvatar, etiquetaRol, agruparPersonas, pasosInvitar, resumenCompartida, chipMapaCarpeta } = require('./familiaCore');
+const { iniciales, colorAvatar, etiquetaRol, agruparPersonas, pasosInvitar, chipMapaCarpeta } = require('./familiaCore');
 const { CLAVE_ULTIMA_COMPROBACION, debeComprobarAuto, textoEstadoActualizacion } = require('./updatePolicy');
 import { AppState } from 'react-native';
 import { Linking, Share } from 'react-native';
@@ -2263,100 +2263,6 @@ useEffect(() => {
                 </TouchableOpacity>
             </View>)}
 
-            {tab === 'carpetas' && (
-                <View style={{ paddingHorizontal: 16, marginBottom: 16 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                        <Text style={{ color: '#f8fafc', fontSize: 18, fontWeight: 'bold' }}>Compartidas</Text>
-                        <TouchableOpacity 
-                            onPress={() => setNewFolderModal(true)} 
-                            accessibilityLabel="Crear carpeta compartida"
-                            style={{ backgroundColor: '#d4af37', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 }}
-                        >
-                            <Text style={{ color: '#002e1a', fontWeight: 'bold', fontSize: 13 }}>+ Nueva carpeta</Text>
-                        </TouchableOpacity>
-                    </View>
-                    {(() => {
-                        const folders = [...new Set(items.map(i => i.context).filter(c => c && c !== 'root' && c !== privateFolder && !c.startsWith('privado_')))].sort((a, b) => a.localeCompare(b, 'es'));
-                        if (folders.length === 0) {
-                            return (
-                                <Text style={{ color: '#a7c4b5', fontSize: 14, fontStyle: 'italic' }}>
-                                    Aún no hay carpetas compartidas. Crea una y compártela con tu familia.
-                                </Text>
-                            );
-                        }
-                        return (
-                            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                                {folders.map(f => {
-                                    const resumen = resumenCompartida(items, f, devices);
-                                    const isCurrent = currentFolder === f;
-                                    const personasTexto = resumen.personas.length > 0 ? resumen.personas.join(', ') : 'Solo tú';
-                                    return (
-                                        <View key={f} style={{ width: 220, backgroundColor: '#004d2b', borderWidth: 1, borderColor: isCurrent ? '#d4af37' : '#0a5c36', borderRadius: 14, padding: 12, marginRight: 10 }}>
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
-                                                <MaterialCommunityIcons name="folder-multiple" size={20} color="#d4af37" style={{ marginRight: 6 }} />
-                                                <Text style={{ color: '#f8fafc', fontWeight: 'bold', fontSize: 15, flex: 1 }} numberOfLines={1}>{f}</Text>
-                                            </View>
-                                            <Text style={{ color: '#a7c4b5', fontSize: 13, marginBottom: 4 }}>
-                                                {resumen.total} {resumen.total === 1 ? 'foto' : 'fotos'}
-                                            </Text>
-                                            {resumen.ultimaFecha ? (
-                                                <Text style={{ color: '#a7c4b5', fontSize: 12, marginBottom: 8 }}>
-                                                    Última: {fechaHumana(resumen.ultimaFecha)}
-                                                </Text>
-                                            ) : null}
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
-                                                <View style={{ flexDirection: 'row', marginRight: 6 }}>
-                                                    {resumen.personas.slice(0, 4).map((p, idx) => (
-                                                        <View key={idx} style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: colorAvatar(p), justifyContent: 'center', alignItems: 'center', marginLeft: idx > 0 ? -8 : 0, borderWidth: 1, borderColor: '#004d2b' }}>
-                                                            <Text style={{ color: '#ffffff', fontSize: 11, fontWeight: 'bold' }}>{iniciales(p)}</Text>
-                                                        </View>
-                                                    ))}
-                                                </View>
-                                                <Text style={{ color: '#a7c4b5', fontSize: 11, flex: 1 }} numberOfLines={1}>{personasTexto}</Text>
-                                            </View>
-                                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                                                <TouchableOpacity 
-                                                    onPress={() => setCurrentFolder(f)} 
-                                                    accessibilityLabel={`Rejilla de carpeta ${f}`}
-                                                    style={{ backgroundColor: '#0a5c36', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}
-                                                >
-                                                    <Text style={{ color: '#f8fafc', fontSize: 11, fontWeight: 'bold' }}>Rejilla</Text>
-                                                </TouchableOpacity>
-                                                <TouchableOpacity 
-                                                    onPress={() => {
-                                                        setMapChip(chipMapaCarpeta(f, privateFolder));
-                                                        solicitarAjusteMapa();
-                                                        setTab('inicio');
-                                                        setView('map');
-                                                        setUploadMenuVisible(false);
-                                                    }} 
-                                                    accessibilityLabel={`Mapa de carpeta ${f}`}
-                                                    style={{ backgroundColor: '#0a5c36', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}
-                                                >
-                                                    <Text style={{ color: '#f8fafc', fontSize: 11, fontWeight: 'bold' }}>Mapa</Text>
-                                                </TouchableOpacity>
-                                                {role === 'admin' && (
-                                                    <TouchableOpacity 
-                                                        onPress={() => {
-                                                            setSelectedInviteFolders([f]);
-                                                            openInviteConfig();
-                                                        }} 
-                                                        accessibilityLabel={`Compartir carpeta ${f}`}
-                                                        style={{ backgroundColor: '#d4af37', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}
-                                                    >
-                                                        <Text style={{ color: '#002e1a', fontSize: 11, fontWeight: 'bold' }}>Compartir</Text>
-                                                    </TouchableOpacity>
-                                                )}
-                                            </View>
-                                        </View>
-                                    );
-                                })}
-                            </ScrollView>
-                        );
-                    })()}
-                </View>
-            )}
-
             {/* Timeline Filters (Year/Month) */}
             {tab === 'recuerdos' && currentFolder === 'root' && (
                 <View style={[styles.filterBar, { justifyContent: 'space-between' }]}>
@@ -2419,10 +2325,10 @@ useEffect(() => {
                                 setView('map');
                                 setUploadMenuVisible(false);
                             }} 
-                            accessibilityLabel="Ver carpeta actual en mapa"
+                            accessibilityLabel="Mapa de carpeta actual"
                             style={{ backgroundColor: '#0a5c36', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#d4af37' }}
                         >
-                            <Text style={{ color: '#f8fafc', fontSize: 12, fontWeight: 'bold' }}>Ver en mapa</Text>
+                            <Text style={{ color: '#f8fafc', fontSize: 12, fontWeight: 'bold' }}>Mapa</Text>
                         </TouchableOpacity>
                         {role === 'admin' && currentFolder !== privateFolder && (
                             <TouchableOpacity 
