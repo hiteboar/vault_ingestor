@@ -4349,6 +4349,7 @@ function getMapHtml() {
   var centerX = 0;
   var centerY = 0;
   var tileCache = {};
+  var pinCache = {};
   var initialized = false;
   var hasFitted = false;
 
@@ -4519,21 +4520,17 @@ function getMapHtml() {
       var sx = p.x - left;
       if (sx < -ws / 2) sx += ws;
       if (sx > ws / 2) sx -= ws;
-      var sy = p.y - top;
-      if (sx < -CELL_SIZE || sx > vp.w + CELL_SIZE || sy < -CELL_SIZE || sy > vp.h + CELL_SIZE) {
-        continue;
-      }
-      var gx = Math.floor(sx / CELL_SIZE);
-      var gy = Math.floor(sy / CELL_SIZE);
-      var ck = gx + ':' + gy;
+      var gx = Math.floor((p.x) / CELL_SIZE);
+      var gy = Math.floor(p.y / CELL_SIZE);
+      var ck = zoom + ':' + gx + ':' + gy;
       var cl = cells[ck];
       if (!cl) {
-        cl = { sumX: 0, sumY: 0, count: 0, ids: [], thumb: '' };
+        cl = { sumX: 0, sumY: 0, count: 0, ids: [], thumb: '', cx: 0, cy: 0 };
         cells[ck] = cl;
         cellKeys.push(ck);
       }
       cl.sumX += sx;
-      cl.sumY += sy;
+      cl.sumY += (p.y - top);
       cl.count += 1;
       cl.ids.push(d.id);
       if (!cl.thumb && d.thumb) {
@@ -4541,52 +4538,103 @@ function getMapHtml() {
       }
     }
 
-    markersEl.innerHTML = '';
-    var frag = document.createDocumentFragment();
+    var activeKeys = {};
     for (var j = 0; j < cellKeys.length; j++) {
-      var c = cells[cellKeys[j]];
-      var pin = document.createElement('div');
-      pin.className = 'pin';
-      pin.style.left = Math.round(c.sumX / c.count) + 'px';
-      pin.style.top = Math.round(c.sumY / c.count) + 'px';
+      var key = cellKeys[j];
+      var c = cells[key];
+      var cx = c.sumX / c.count;
+      var cy = c.sumY / c.count;
+      c.cx = cx;
+      c.cy = cy;
 
-      var inner = document.createElement('div');
-      inner.className = 'pin-inner';
-      if (c.thumb) {
-        var im = document.createElement('img');
-        im.className = 'pin-img';
-        im.src = c.thumb;
-        im.onerror = function() {
-          this.style.display = 'none';
-        };
-        inner.appendChild(im);
-      } else {
-        var dot = document.createElement('div');
-        dot.className = 'pin-dot';
-        inner.appendChild(dot);
+      if (cx < -CELL_SIZE || cx > vp.w + CELL_SIZE || cy < -CELL_SIZE || cy > vp.h + CELL_SIZE) {
+        continue;
       }
-      pin.appendChild(inner);
+      activeKeys[key] = true;
 
-      var tip = document.createElement('div');
-      tip.className = 'pin-tip';
-      pin.appendChild(tip);
+      var entry = pinCache[key];
+      if (!entry) {
+        var pin = document.createElement('div');
+        pin.className = 'pin';
+        
+        var inner = document.createElement('div');
+        inner.className = 'pin-inner';
+        pin.appendChild(inner);
 
-      var badge = document.createElement('div');
-      badge.className = 'pin-count';
-      badge.textContent = String(c.count);
-      pin.appendChild(badge);
+        var tip = document.createElement('div');
+        tip.className = 'pin-tip';
+        pin.appendChild(tip);
 
-      (function(ids) {
-        pin.addEventListener('click', function(ev) {
-          ev.stopPropagation();
-          if (dragMoved) return;
-          postMsg({ type: 'place', ids: ids });
-        });
-      })(c.ids);
+        var badge = document.createElement('div');
+        badge.className = 'pin-count';
+        pin.appendChild(badge);
 
-      frag.appendChild(pin);
+        entry = { pin: pin, inner: inner, badge: badge, img: null, dot: null, thumb: '', ids: [] };
+        
+        (function(entry) {
+          pin.addEventListener('click', function(ev) {
+            ev.stopPropagation();
+            if (typeof dragMoved !== 'undefined' && dragMoved) return;
+            postMsg({ type: 'place', ids: entry.ids });
+          });
+        })(entry);
+
+        pinCache[key] = entry;
+        markersEl.appendChild(pin);
+      }
+
+      entry.ids = c.ids;
+      entry.pin.style.left = Math.round(c.cx) + 'px';
+      entry.pin.style.top = Math.round(c.cy) + 'px';
+
+      var badgeText = String(c.count);
+      if (entry.badge.textContent !== badgeText) {
+        entry.badge.textContent = badgeText;
+      }
+
+      if (c.thumb) {
+        if (entry.dot) {
+          entry.inner.removeChild(entry.dot);
+          entry.dot = null;
+        }
+        if (!entry.img) {
+          var im = document.createElement('img');
+          im.className = 'pin-img';
+          im.decoding = 'async';
+          im.onerror = function() {
+            this.style.display = 'none';
+          };
+          entry.img = im;
+          entry.inner.appendChild(im);
+        }
+        if (entry.thumb !== c.thumb) {
+          entry.thumb = c.thumb;
+          entry.img.style.display = '';
+          entry.img.src = c.thumb;
+        }
+      } else {
+        if (entry.img) {
+          entry.inner.removeChild(entry.img);
+          entry.img = null;
+          entry.thumb = '';
+        }
+        if (!entry.dot) {
+          var dot = document.createElement('div');
+          dot.className = 'pin-dot';
+          entry.dot = dot;
+          entry.inner.appendChild(dot);
+        }
+      }
     }
-    markersEl.appendChild(frag);
+
+    var cachedKeys = Object.keys(pinCache);
+    for (var k = 0; k < cachedKeys.length; k++) {
+      var rk = cachedKeys[k];
+      if (!activeKeys[rk]) {
+        markersEl.removeChild(pinCache[rk].pin);
+        delete pinCache[rk];
+      }
+    }
   }
 
   function render() {
