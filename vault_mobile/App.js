@@ -2267,7 +2267,7 @@ useEffect(() => {
             {tab === 'recuerdos' && currentFolder === 'root' && (
                 <View style={[styles.filterBar, { justifyContent: 'space-between' }]}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-                        <Text style={styles.filterLabel}>Filter:</Text>
+                        <Text style={styles.filterLabel}>Año:</Text>
                         <FlatList 
                             horizontal
                             showsHorizontalScrollIndicator={false}
@@ -2280,13 +2280,18 @@ useEffect(() => {
                             )}
                         />
                     </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 10 }}>
-                        <Text style={styles.filterLabel}>Comprimir</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 10, backgroundColor: '#002e1a', borderColor: '#0a5c36', borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 }}>
+                        <MaterialCommunityIcons name={compressedMode ? 'folder-multiple' : 'timeline-clock-outline'} color="#d4af37" size={22} />
+                        <View style={{ marginLeft: 8, marginRight: 4 }}>
+                            <Text style={{ color: '#fff', fontWeight: 'bold', fontSize: 12 }}>Agrupar carpetas</Text>
+                            <Text style={{ color: '#a7c4b5', fontSize: 10 }}>{compressedMode ? 'Agrupado' : 'Todo junto'}</Text>
+                        </View>
                         <Switch
                             trackColor={{ false: "#0a5c36", true: "#d4af37" }}
                             thumbColor={"#f8fafc"}
                             onValueChange={setCompressedMode}
                             value={compressedMode}
+                            accessibilityLabel="Agrupar por carpetas"
                         />
                     </View>
                 </View>
