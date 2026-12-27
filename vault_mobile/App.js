@@ -2129,13 +2129,13 @@ useEffect(() => {
                   onPress={handleConnectInvite}
                   disabled={connectingInvite}
                 >
-                  <Text style={styles.buttonText}>{connectingInvite ? 'Conectando…' : 'Conectar mi galería'}</Text>
+                  <Text style={styles.buttonText}>{connectingInvite ? 'Conectando…' : 'Conectar'}</Text>
                 </TouchableOpacity>
               </View>
             ) : null}
             
             <TouchableOpacity style={styles.buttonScan} onPress={openScanner}>
-              <Text style={styles.buttonText}>📷 Escanear código QR</Text>
+              <Text style={styles.buttonText}>📷 Escanear QR</Text>
             </TouchableOpacity>
   
             <View style={styles.divider}><Text style={styles.dividerText}>O MANUALMENTE</Text></View>
@@ -2346,7 +2346,7 @@ useEffect(() => {
                     {role === 'admin' && (
                         <TouchableOpacity onPress={handleDeleteFolder} disabled={deletingFolder} style={[styles.deleteFolderBtn, deletingFolder && { opacity: 0.4 }]}>
                             <MaterialCommunityIcons name="trash-can-outline" size={18} color="#ef4444" />
-                            <Text style={styles.deleteFolderText}>{deletingFolder ? ' Eliminando…' : ' Eliminar carpeta'}</Text>
+                            <Text style={styles.deleteFolderText}>{deletingFolder ? ' Eliminando…' : ' Eliminar'}</Text>
                         </TouchableOpacity>
                     )}
                 </View>
@@ -2384,7 +2384,7 @@ useEffect(() => {
                     accessibilityLabel="Subir archivos"
                   >
                     <MaterialCommunityIcons name="upload" size={18} color="#fff" style={{marginRight: 6}} />
-                    <Text style={styles.emptyActionText}>Subir archivos</Text>
+                    <Text style={styles.emptyActionText}>Subir</Text>
                   </TouchableOpacity>
                   <TouchableOpacity 
                     style={styles.emptyActionBtnSecondary} 
@@ -2392,7 +2392,7 @@ useEffect(() => {
                     accessibilityLabel="Crear carpeta"
                   >
                     <MaterialCommunityIcons name="folder-plus-outline" size={18} color="#fff" style={{marginRight: 6}} />
-                    <Text style={styles.emptyActionText}>Crear carpeta</Text>
+                    <Text style={styles.emptyActionText}>Crear</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -2802,7 +2802,7 @@ useEffect(() => {
                             color="#fff"
                             style={{ marginRight: 6 }}
                          />
-                         <Text style={[styles.buttonText, { fontSize: 13 }]}>Ver e instalar</Text>
+                         <Text style={[styles.buttonText, { fontSize: 13 }]}>Instalar</Text>
                       </View>
                    </TouchableOpacity>
                 </View>
@@ -2837,7 +2837,7 @@ useEffect(() => {
               <Text style={styles.statLabel}>Familia</Text>
               <Text style={{ color: '#a7c4b5', fontSize: 13, marginBottom: 12 }}>Las personas que pueden ver tu galería. Cada una tiene su Mi timeline privada.</Text>
               {agruparPersonas(devices, currentDeviceId).slice(0, 6).length === 0 ? (
-                <Text style={{ color: '#a7c4b5', fontSize: 13, marginBottom: 12, fontStyle: 'italic' }}>Pulsa «Ver dispositivos» para ver quién tiene acceso.</Text>
+                <Text style={{ color: '#a7c4b5', fontSize: 13, marginBottom: 12, fontStyle: 'italic' }}>Pulsa «Dispositivos» para ver quién tiene acceso.</Text>
               ) : (
                 agruparPersonas(devices, currentDeviceId).slice(0, 6).map((p) => (
                   <View key={p.clave} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10, backgroundColor: '#002e1a', padding: 8, borderRadius: 8 }}>
@@ -2853,10 +2853,10 @@ useEffect(() => {
                 ))
               )}
               <TouchableOpacity style={styles.button} onPress={openInviteConfig} accessibilityLabel="Invitar a la familia">
-                <Text style={styles.buttonText}>Invitar a la familia</Text>
+                <Text style={styles.buttonText}>Invitar</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.button, { marginTop: 10 }]} onPress={openDevices} accessibilityLabel="Ver dispositivos">
-                <Text style={styles.buttonText}>Ver dispositivos</Text>
+                <Text style={styles.buttonText}>Dispositivos</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -2898,7 +2898,7 @@ useEffect(() => {
           </View>
 
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-             <Text style={styles.logoutText}>Cerrar Sesión y Desvincular</Text>
+             <Text style={styles.logoutText}>Desvincular</Text>
           </TouchableOpacity>
         </ScrollView>
       )}
@@ -3385,7 +3385,7 @@ useEffect(() => {
                           style={[styles.button, { marginTop: 16, width: '100%' }]}
                           onPress={() => Share.share({ message: inviteData?.invite_url || '' })}
                         >
-                          <Text style={styles.buttonText}>Compartir enlace</Text>
+                          <Text style={styles.buttonText}>Compartir</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={[styles.button, { backgroundColor: '#555555', marginTop: 8, width: '100%' }]}
@@ -3429,7 +3429,7 @@ useEffect(() => {
                   }}
                   onPress={confirmRevokeOtherDevices}
                 >
-                  <Text style={{ color: '#ffffff', fontWeight: 'bold' }}>Revocar todos menos este</Text>
+                  <Text style={{ color: '#ffffff', fontWeight: 'bold' }}>Revocar otros</Text>
                 </TouchableOpacity>
               )}
 
@@ -3810,7 +3810,7 @@ useEffect(() => {
                                 onPress={handleShareUpload}
                                 disabled={shareUploadState.active}
                             >
-                                <Text style={styles.buttonText}>Subir en segundo plano</Text>
+                                <Text style={styles.buttonText}>Subir</Text>
                             </TouchableOpacity>
                         </View>
                     </View>
