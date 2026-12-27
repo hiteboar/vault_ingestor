@@ -348,6 +348,67 @@ class AuthManager:
                 }
         return None
 
+    def grant_folder_to_user(self, user_id: str, folder: str) -> int:
+        if not user_id or not folder or folder == "*":
+            return 0
+        updated = 0
+        changed = False
+        for d in self.linked_devices.values():
+            if not isinstance(d, dict) or d.get("user_id") != user_id:
+                continue
+            if folder == d.get("private_folder"):
+                continue
+            folders = d.get("allowed_folders")
+            if not isinstance(folders, list):
+                folders = []
+            if "*" in folders:
+                continue
+            if folder not in folders:
+                d["allowed_folders"] = list(folders) + [folder]
+                changed = True
+                updated += 1
+        if changed:
+            self._save(self.state_file, self.linked_devices)
+        return updated
+
+    def revoke_folder_from_user(self, user_id: str, folder: str) -> int:
+        if not user_id or not folder or folder == "*":
+            return 0
+        updated = 0
+        changed = False
+        for d in self.linked_devices.values():
+            if not isinstance(d, dict) or d.get("user_id") != user_id:
+                continue
+            if folder == d.get("private_folder"):
+                continue
+            folders = d.get("allowed_folders")
+            if not isinstance(folders, list) or "*" in folders:
+                continue
+            if folder in folders:
+                d["allowed_folders"] = [f for f in folders if f != folder]
+                changed = True
+                updated += 1
+        if changed:
+            self._save(self.state_file, self.linked_devices)
+        return updated
+
+    def list_users(self) -> List[Dict]:
+        users_by_id: Dict[str, Dict] = {}
+        for d in self.linked_devices.values():
+            if not isinstance(d, dict):
+                continue
+            uid = d.get("user_id")
+            if not uid or uid in users_by_id:
+                continue
+            users_by_id[uid] = {
+                "user_id": uid,
+                "name": d.get("name") or uid,
+                "role": d.get("role", "standard"),
+            }
+        users = list(users_by_id.values())
+        users.sort(key=lambda u: (u.get("name") or "", u.get("user_id") or ""))
+        return users
+
     def revoke_user_devices(self, user_id: str) -> int:
         if not user_id:
             return 0

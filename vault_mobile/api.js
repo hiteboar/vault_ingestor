@@ -113,6 +113,20 @@ export const updateDeviceFolders = async (deviceId, folders) => {
     return resp.data;
 };
 
+export const shareFolder = async (folderName, userId, share) => {
+    const client = await getClient();
+    if (!client) throw new Error('Sin conexión con tu galería.');
+    const resp = await client.post(`/api/folders/${encodeURIComponent(folderName)}/share`, { user_id: userId, share });
+    return resp.data;
+};
+
+export const listUsers = async () => {
+    const client = await getClient();
+    if (!client) throw new Error('Sin conexión con tu galería.');
+    const resp = await client.get('/api/auth/users');
+    return resp.data.users || [];
+};
+
 export const revokeUserDevices = async (userId) => {
     const client = await getClient();
     if (!client) throw new Error('Sin conexión con tu galería.');
