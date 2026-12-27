@@ -2249,7 +2249,7 @@ useEffect(() => {
                         <MaterialCommunityIcons name="arrow-left" size={28} color="#d4af37" />
                     </TouchableOpacity>
                 )}
-                <Text style={styles.headerTitle}>{tab === 'familia' ? 'Ajustes' : tab === 'carpetas' ? 'Carpetas' : tab === 'recuerdos' ? 'Recuerdos' : 'Inicio'}</Text>
+                <Text style={styles.headerTitle}>{tab === 'familia' ? 'Ajustes' : tab === 'carpetas' ? 'Carpetas' : tab === 'recuerdos' ? 'Imágenes' : 'Inicio'}</Text>
             </View>
             <View style={{flexDirection: 'row', alignItems:'center'}}>
                 <TouchableOpacity onPress={() => loadData(true)} disabled={loading} style={{marginRight: 20}}>
@@ -3280,7 +3280,7 @@ useEffect(() => {
       color={tab === 'recuerdos' ? '#d4af37' : '#a7c4b5'}
     />
     <Text style={[styles.bottomNavLabel, tab === 'recuerdos' && styles.bottomNavLabelActive]}>
-      Recuerdos
+      Imágenes
     </Text>
   </TouchableOpacity>
 
