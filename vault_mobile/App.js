@@ -2497,7 +2497,7 @@ useEffect(() => {
 
             {/* Static bottom progress bar */}
             {uploadState.active && (
-                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#004d2b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.35, shadowRadius: 4, zIndex: 100 }}>
+                <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#004d2b', padding: 14, paddingBottom: Math.max(insets.bottom, 14) + 14, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.35, shadowRadius: 4, zIndex: 100 }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                         <Text style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={1} ellipsizeMode="middle">
                             {isCancellingUpload ? 'Cancelando...' : `Subiendo ${uploadState.currentFileName || 'archivo'} a ${destinoSubida(currentFolder, privateFolder)}`}
@@ -2513,6 +2513,9 @@ useEffect(() => {
                                             setIsCancellingUpload(true);
                                             if (activeUploadCancelRef.current) {
                                                 activeUploadCancelRef.current();
+                                            } else {
+                                                setIsCancellingUpload(false);
+                                                setUploadState(initialUploadState);
                                             }
                                         }}
                                     ]
@@ -2544,18 +2547,35 @@ useEffect(() => {
 
             {/* Cola persistente de compartidos (tarea 42) */}
             {queueEntries.length > 0 && !uploadState.active && (
-                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#004d2b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, zIndex: 100 }}>
+                <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#004d2b', padding: 14, paddingBottom: Math.max(insets.bottom, 14) + 14, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, zIndex: 100 }}>
                     {queueEntries.some((entry) => entry.status === 'failed') ? (
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Text style={{ color: '#fca5a5', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={2}>
                                 {queueEntries.filter((entry) => entry.status === 'failed').length} subida(s) sin completar, guardadas en Vault
                             </Text>
-                            <TouchableOpacity
-                                onPress={() => uploadQueue.retryFailed()}
-                                style={{ backgroundColor: '#d4af37', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
-                            >
-                                <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>Reintentar</Text>
-                            </TouchableOpacity>
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                <TouchableOpacity
+                                    onPress={() => uploadQueue.retryFailed()}
+                                    style={{ backgroundColor: '#d4af37', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
+                                >
+                                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>Reintentar</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={() => {
+                                        Alert.alert(
+                                            'Cancelar subidas',
+                                            'Se descartarán las subidas sin completar y su copia encolada.',
+                                            [
+                                                { text: 'No', style: 'cancel' },
+                                                { text: 'Sí, cancelar', style: 'destructive', onPress: () => uploadQueue.discardFailed() }
+                                            ]
+                                        );
+                                    }}
+                                    style={{ backgroundColor: '#ef4444', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4, marginLeft: 6 }}
+                                >
+                                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>✕ Cancelar</Text>
+                                </TouchableOpacity>
+                            </View>
                         </View>
                     ) : (
                         <View>
