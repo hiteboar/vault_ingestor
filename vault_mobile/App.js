@@ -35,6 +35,7 @@ import * as uploadQueue from './uploadQueue';
 import * as SecureStore from 'expo-secure-store';
 import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
+const { listaCarpetas, toggleSeleccion, idsDeCarpetas } = require('./carpetasCore');
 const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
 const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, agruparPorDia } = require('./mapCore');
 const { ZOOM_TOP_PX, alturaPanel, PANEL_BOTTOM, GAP, OVERLAY_TOP } = require('./mapLayoutCore');
@@ -573,6 +574,8 @@ useEffect(() => {
   const [galleryVisible, setGalleryVisible] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedItems, setSelectedItems] = useState(new Set());
+  const [carpetaAbierta, setCarpetaAbierta] = useState(false);
+  const [selectedFolders, setSelectedFolders] = useState(new Set());
   const [deleting, setDeleting] = useState(false);
   const [deleteProgress, setDeleteProgress] = useState({ done: 0, total: 0 });
   const [linking, setLinking] = useState(false);
@@ -1075,9 +1078,9 @@ useEffect(() => {
     );
   };
 
-  const handleBulkDownload = async () => {
+  const handleBulkDownload = async (idsOverride = null) => {
     if (deleting || downloading) return;
-    if (selectedItems.size === 0) return;
+    if (!idsOverride && selectedItems.size === 0) return;
     const { status } = await MediaLibrary.requestPermissionsAsync();
     if (status !== 'granted') {
       Alert.alert('Permiso denegado', 'Se necesita acceso a tus fotos para poder descargar.');
@@ -1085,7 +1088,7 @@ useEffect(() => {
     }
 
     try {
-        const ids = Array.from(selectedItems);
+        const ids = idsOverride || Array.from(selectedItems);
         setDownloading(true);
         setDownloadProgress({ done: 0, total: ids.length });
         let downloadedCount = 0;
@@ -1113,6 +1116,30 @@ useEffect(() => {
         setDownloading(false);
         setDownloadProgress({ done: 0, total: 0 });
     }
+  };
+
+
+  const abrirCarpeta = (name) => { setCurrentFolder(name); setCarpetaAbierta(true); };
+  const irMapaCarpeta = (name) => { setMapChip(chipMapaCarpeta(name, privateFolder)); solicitarAjusteMapa(); setTab('inicio'); setView('map'); setUploadMenuVisible(false); };
+  const compartirCarpeta = (name) => { setSelectedInviteFolders([name]); openInviteConfig(); };
+  const toggleCarpetaSeleccionada = (name) => setSelectedFolders((prev) => toggleSeleccion(prev, name));
+  const descargarCarpetas = () => handleBulkDownload(idsDeCarpetas(items, Array.from(selectedFolders)));
+  const eliminarCarpetas = () => {
+    const nombres = Array.from(selectedFolders);
+    if (!nombres.length) return;
+    Alert.alert('Eliminar', `¿Seguro que deseas eliminar ${nombres.length} carpeta(s) seleccionada(s)?`, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Eliminar', style: 'destructive', onPress: async () => {
+        try {
+          if (role === 'admin') {
+            for (const name of nombres.filter((n) => n !== 'root' && n !== privateFolder)) await api.deleteFolder(name);
+          } else {
+            await runBulkDelete(idsDeCarpetas(items, nombres), (id) => api.deleteItem(id), () => {});
+          }
+          setSelectedFolders(new Set()); await loadData();
+        } catch (e) { Alert.alert('Error al eliminar', e.message); }
+      } },
+    ]);
   };
 
   const getVisibleSelectableItems = () => getProcessedItems().flatMap(r => r.type === 'row' ? r.items : []).filter(i => !i.isFolder);
@@ -2189,8 +2216,8 @@ useEffect(() => {
       ) : (
         <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) + 10 }]}>
             <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                {view !== 'gallery' && (
-                    <TouchableOpacity onPress={() => setView('gallery')} style={{marginRight:15}}>
+                {(view !== 'gallery' || (tab === 'carpetas' && carpetaAbierta)) && (
+                    <TouchableOpacity onPress={() => { if (tab === 'carpetas' && carpetaAbierta) setCarpetaAbierta(false); else setView('gallery'); }} style={{marginRight:15}}>
                         <MaterialCommunityIcons name="arrow-left" size={28} color="#d4af37" />
                     </TouchableOpacity>
                 )}
@@ -2220,7 +2247,7 @@ useEffect(() => {
       {/* Folder Selector & Management */}
       {view === 'gallery' && (
         <View style={styles.folderSelectorContainer}>
-            {tab === 'carpetas' && (<View style={styles.folderSelector}>
+            {tab === 'carpetas' && carpetaAbierta && (<View style={styles.folderSelector}>
                 <FlatList 
                     horizontal
                     showsHorizontalScrollIndicator={false}
@@ -2293,7 +2320,7 @@ useEffect(() => {
             )}
 
             {/* Folder Actions (Delete & Sort) */}
-            {tab === 'carpetas' && currentFolder !== 'root' && (
+            {tab === 'carpetas' && carpetaAbierta && currentFolder !== 'root' && (
                 <View style={styles.folderActions}>
                     <View style={{flexDirection: 'row', alignItems: 'center', zIndex: 50}}>
                         <Text style={styles.folderPathText}>{currentFolder === privateFolder ? 'Mi timeline' : currentFolder}</Text>
@@ -2356,7 +2383,42 @@ useEffect(() => {
 
 
       {/* Main View */}
-      {view === 'gallery' ? (
+      {view === 'gallery' && tab === 'carpetas' && !carpetaAbierta ? (
+        <View style={{ flex: 1 }}>
+          {selectedFolders.size > 0 && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16, padding: 12, backgroundColor: '#004d2b' }}>
+              <Text style={{ color: '#fff', fontWeight: 'bold', flex: 1 }}>{selectedFolders.size} seleccionadas</Text>
+              <TouchableOpacity onPress={descargarCarpetas} accessibilityLabel="Descargar carpetas"><Text style={{ color: '#d4af37', fontWeight: 'bold' }}>Descargar</Text></TouchableOpacity>
+              <TouchableOpacity onPress={eliminarCarpetas} accessibilityLabel="Eliminar carpetas"><Text style={{ color: '#ef4444', fontWeight: 'bold' }}>Eliminar</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => setSelectedFolders(new Set())}><Text style={{ color: '#94a3b8', fontWeight: 'bold' }}>Cancelar</Text></TouchableOpacity>
+            </View>
+          )}
+          <FlatList
+            data={listaCarpetas(items, foldersMeta, privateFolder, role)}
+            keyExtractor={(f) => f.name}
+            contentContainerStyle={{ padding: 12, gap: 10 }}
+            ListHeaderComponent={<TouchableOpacity style={styles.addFolderBtn} onPress={() => setNewFolderModal(true)} accessibilityLabel="Nueva carpeta"><MaterialCommunityIcons name="plus" size={24} color="#fff" /></TouchableOpacity>}
+            renderItem={({ item: f }) => {
+              const cover = items.find((i) => i.id === f.coverId);
+              const sel = selectedFolders.has(f.name);
+              return (
+                <TouchableOpacity onLongPress={() => toggleCarpetaSeleccionada(f.name)} onPress={() => selectedFolders.size ? toggleCarpetaSeleccionada(f.name) : abrirCarpeta(f.name)} style={{ backgroundColor: '#004d2b', borderRadius: 12, padding: 12, borderWidth: sel ? 2 : 1, borderColor: sel ? '#d4af37' : '#0a5c36' }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    {cover ? <Thumbnail item={cover} customWidth={56} onPress={() => abrirCarpeta(f.name)} /> : <MaterialCommunityIcons name={f.name === privateFolder ? 'lock-outline' : 'folder-outline'} size={40} color="#d4af37" />}
+                    <View style={{ flex: 1 }}><Text style={{ color: '#fff', fontWeight: 'bold', fontSize: 16 }}>{f.label}</Text><Text style={{ color: '#a7c4b5' }}>{f.count} elementos</Text></View>
+                    {sel && <MaterialCommunityIcons name="check-circle" size={24} color="#d4af37" />}
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                    <TouchableOpacity onPress={() => abrirCarpeta(f.name)} style={{ flex: 1, alignItems: 'center', padding: 8, backgroundColor: '#0a5c36', borderRadius: 8 }}><Text style={{ color: '#fff', fontWeight: 'bold' }}>Abrir</Text></TouchableOpacity>
+                    <TouchableOpacity onPress={() => irMapaCarpeta(f.name)} style={{ flex: 1, alignItems: 'center', padding: 8, backgroundColor: '#0a5c36', borderRadius: 8 }}><Text style={{ color: '#fff', fontWeight: 'bold' }}>Mapa</Text></TouchableOpacity>
+                    {role === 'admin' && f.name !== 'root' && f.name !== privateFolder && <TouchableOpacity onPress={() => compartirCarpeta(f.name)} style={{ flex: 1, alignItems: 'center', padding: 8, backgroundColor: '#d4af37', borderRadius: 8 }}><Text style={{ color: '#002e1a', fontWeight: 'bold' }}>Compartir</Text></TouchableOpacity>}
+                  </View>
+                </TouchableOpacity>
+              );
+            }}
+          />
+        </View>
+      ) : view === 'gallery' ? (
         <View style={{ flex: 1 }}>
 
             <FlatList 
@@ -3133,6 +3195,7 @@ useEffect(() => {
     onPress={() => {
       setTab('carpetas');
       setView('gallery');
+      setCarpetaAbierta(false);
       if (currentFolder === 'root' && privateFolder) setCurrentFolder(privateFolder);
       setUploadMenuVisible(false);
       if (role === 'admin') cargarPersonas();
