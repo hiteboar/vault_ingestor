@@ -179,6 +179,9 @@ class TestActualizaciones(unittest.TestCase):
         self.assertIn("Nueva versión {updateInfo.latestVersion} disponible", app_content)
         self.assertIn("Actualización disponible", app_content)
 
+        self.assertIn("<ScrollView", app_content)
+        self.assertIn("contentContainerStyle={[styles.statsContainer", app_content)
+        self.assertIn("showsVerticalScrollIndicator={true}", app_content)
         idx_stats = app_content.find("styles.statsContainer")
         idx_card = app_content.find("Actualizaciones App", idx_stats)
         idx_familia = app_content.find("{role === 'admin' && (", idx_stats)
