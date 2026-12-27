@@ -3190,7 +3190,7 @@ useEffect(() => {
                                   <TextInput style={[styles.input, {marginTop: 8}]} placeholder="Longitud (-180 a 180)" placeholderTextColor="#64748b" keyboardType="numbers-and-punctuation" value={gpsLonInput} onChangeText={setGpsLonInput} />
                                   <TouchableOpacity style={[styles.button, {width: '100%', marginTop: 8}, gpsSaving && {opacity: 0.6}]} disabled={gpsSaving} onPress={async () => {
                                       const lat = gpsLatInput.trim() ? Number(gpsLatInput.trim().replace(',', '.')) : NaN;
-                                      const lon = gpsLonInput.trim() ? Number(gpsLonInput.trim().replace(',', '.'))) : NaN;
+                                      const lon = gpsLonInput.trim() ? Number(gpsLonInput.trim().replace(',', '.')) : NaN;
                                       if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) { Alert.alert('Ubicación no válida', 'Latitud entre -90 y 90 y longitud entre -180 y 180.'); return; }
                                       setGpsSaving(true);
                                       try {
