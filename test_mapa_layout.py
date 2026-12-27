@@ -75,7 +75,7 @@ class TestMapaLayout(unittest.TestCase):
         self.assertNotIn("top: 52px", content, "App.js no debe contener 'top: 52px' hardcodeado.")
         
         # Comprobar llamadas e importaciones requeridas
-        self.assertIn("getMapHtml(ZOOM_TOP_PX)", content, "App.js debe invocar getMapHtml(ZOOM_TOP_PX).")
+        self.assertIn("getMapHtml(ZOOM_TOP_PX, TILE_URL_TEMPLATE, MAX_ZOOM_MAPA)", content, "App.js debe invocar getMapHtml(ZOOM_TOP_PX, TILE_URL_TEMPLATE, MAX_ZOOM_MAPA).")
         
         # Verificar que mapLayoutCore esté importado
         import_pattern = r"(require\(['\"].*mapLayoutCore['\"]\)|\bimport\b.*mapLayoutCore)"

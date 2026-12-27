@@ -54,7 +54,7 @@ class TestTeselasMapa(unittest.TestCase):
         self.assertIn('userAgent={userAgentMapa(APP_VERSION)}', content)
         self.assertIn('cacheEnabled={true}', content)
         self.assertIn('{ATRIBUCION_MAPA}', content)
-        self.assertIn('getMapHtml(TILE_URL_TEMPLATE, MAX_ZOOM_MAPA)', content)
+        self.assertIn('getMapHtml(ZOOM_TOP_PX, TILE_URL_TEMPLATE, MAX_ZOOM_MAPA)', content)
 
 if __name__ == '__main__':
     unittest.main()
