@@ -37,6 +37,7 @@ import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
 const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
 const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, periodosDisponibles, agruparPorDia } = require('./mapCore');
+const { TILE_URL_TEMPLATE, ATRIBUCION_MAPA, MAX_ZOOM_MAPA, tileUrl, userAgentMapa } = require('./tileCore');
 const { fechaHumana, lugarHumano, carpetaHumana, destinoSubida, miniaturaSubida, progresoHumano } = require('./previewCore');
 const { iniciales, colorAvatar, etiquetaRol, agruparPersonas, pasosInvitar, resumenCompartida, chipMapaCarpeta } = require('./familiaCore');
 const { CLAVE_ULTIMA_COMPROBACION, debeComprobarAuto, textoEstadoActualizacion } = require('./updatePolicy');
@@ -2600,7 +2601,7 @@ useEffect(() => {
         </View>
       ) : view === 'map' ? (() => {
   if (!mapHtmlRef.current) {
-    mapHtmlRef.current = { html: getMapHtml() };
+    mapHtmlRef.current = { html: getMapHtml(TILE_URL_TEMPLATE, MAX_ZOOM_MAPA) };
   }
 
   const filteredItems = filtrarItemsMapa(items || [], {
@@ -2730,6 +2731,8 @@ useEffect(() => {
         onMessage={handleMapMessage}
         javaScriptEnabled={true}
         originWhitelist={['*']}
+        userAgent={userAgentMapa(APP_VERSION)}
+        cacheEnabled={true}
         style={{ flex: 1, backgroundColor: '#002e1a' }}
       />
 
@@ -2892,6 +2895,21 @@ useEffect(() => {
         </View>
       </View>
 
+      <Text
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          right: 12,
+          zIndex: 21,
+          backgroundColor: 'rgba(0,46,26,0.75)',
+          color: '#fff',
+          fontSize: 10,
+          padding: 4,
+          bottom: Math.max(insets.bottom, 8) + 84 + (panelState === 'expandido' ? Math.round(height * 0.62) : sheetHeight) + 6,
+        }}
+      >
+        {ATRIBUCION_MAPA}
+      </Text>
       <View
         style={[
           styles.placeSheet,
@@ -4215,7 +4233,7 @@ useEffect(() => {
   );
 }
 
-function getMapHtml() {
+function getMapHtml(tileTemplate, maxZoom) {
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -4332,10 +4350,10 @@ function getMapHtml() {
 <script>
 (function() {
   var MIN_ZOOM = 2;
-  var MAX_ZOOM = 18;
+  var MAX_ZOOM = ${JSON.stringify(maxZoom)};
+  var TILE_TEMPLATE = ${JSON.stringify(tileTemplate)};
   var TILE_SIZE = 256;
   var CELL_SIZE = 72;
-  var SUBS = ['a', 'b', 'c', 'd'];
 
   var mapEl = document.getElementById('map');
   var stageEl = document.getElementById('stage');
@@ -4483,8 +4501,7 @@ function getMapHtml() {
           img = document.createElement('img');
           img.className = 'tile';
           img.decoding = 'async';
-          var sub = SUBS[Math.abs(wtx + ty) % SUBS.length];
-          img.src = 'https://' + sub + '.basemaps.cartocdn.com/dark_all/' + zoom + '/' + wtx + '/' + ty + '.png';
+          img.src = TILE_TEMPLATE.replace('{z}', zoom).replace('{x}', wtx).replace('{y}', ty);
           tileCache[key] = img;
           tilesEl.appendChild(img);
         }
