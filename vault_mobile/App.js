@@ -36,7 +36,7 @@ import * as SecureStore from 'expo-secure-store';
 import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
 const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
-const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, periodosDisponibles, agruparPorDia } = require('./mapCore');
+const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, agruparPorDia } = require('./mapCore');
 const { ZOOM_TOP_PX, alturaPanel, PANEL_BOTTOM, GAP, OVERLAY_TOP } = require('./mapLayoutCore');
 const { TILE_URL_TEMPLATE, ATRIBUCION_MAPA, MAX_ZOOM_MAPA, tileUrl, userAgentMapa } = require('./tileCore');
 const { fechaHumana, lugarHumano, carpetaHumana, destinoSubida, miniaturaSubida, progresoHumano } = require('./previewCore');
@@ -237,8 +237,8 @@ const [placeIds, setPlaceIds] = useState(null);
 const [zoneIds, setZoneIds] = useState(null);
 const [panelState, setPanelState] = useState('retraido');
 const [mapChip, setMapChip] = useState('todo');
-const [mapPeriodo, setMapPeriodo] = useState(null);
-const [sliderAncho, setSliderAncho] = useState(0);
+const [mapFitRequest, setMapFitRequest] = useState(0);
+const solicitarAjusteMapa = () => setMapFitRequest((prev) => prev + 1);
 const [mapThumbs, setMapThumbs] = useState({});
 const mapThumbIdsRef = useRef(new Set());
 const mapHtmlRef = useRef(null);
@@ -523,7 +523,6 @@ useEffect(() => {
   const payload = filtrarItemsMapa(items || [], {
     chip: mapChip,
     privateFolder,
-    periodo: mapPeriodo,
   })
     .filter(
       (it) =>
@@ -540,9 +539,9 @@ useEffect(() => {
       lon: it.gps.lon,
       thumb: mapThumbs[it.id] || '',
     }));
-  const js = `window.mapData=${JSON.stringify(payload).replace(/</g, '\\u003c')};if(typeof initMap==='function'){initMap();}true;`;
+  const js = `window.mapFitRequest=${mapFitRequest};window.mapData=${JSON.stringify(payload).replace(/</g, '\\u003c')};if(typeof initMap==='function'){initMap();}true;`;
   mapWebViewRef.current.injectJavaScript(js);
-}, [view, items, mapThumbs, mapChip, mapPeriodo, privateFolder]);
+}, [view, items, mapThumbs, mapChip, mapFitRequest, privateFolder]);
 
   const [status, setStatus] = useState(null);
   const [role, setRole] = useState('standard');
@@ -2326,6 +2325,7 @@ useEffect(() => {
                                                 <TouchableOpacity 
                                                     onPress={() => {
                                                         setMapChip(chipMapaCarpeta(f, privateFolder));
+                                                        solicitarAjusteMapa();
                                                         setTab('inicio');
                                                         setView('map');
                                                         setUploadMenuVisible(false);
@@ -2414,6 +2414,7 @@ useEffect(() => {
                         <TouchableOpacity 
                             onPress={() => {
                                 setMapChip(chipMapaCarpeta(currentFolder, privateFolder));
+                                solicitarAjusteMapa();
                                 setTab('inicio');
                                 setView('map');
                                 setUploadMenuVisible(false);
@@ -2608,7 +2609,6 @@ useEffect(() => {
   const filteredItems = filtrarItemsMapa(items || [], {
     chip: mapChip,
     privateFolder,
-    periodo: mapPeriodo,
   });
 
   const gpsItems = filteredItems.filter(
@@ -2628,7 +2628,7 @@ useEffect(() => {
     thumb: mapThumbs[it.id] || '',
   }));
 
-  const mapInjectedJs = `window.mapData=${JSON.stringify(mapData).replace(/</g, '\\u003c')};if(typeof initMap==='function'){initMap();}true;`;
+  const mapInjectedJs = `window.mapFitRequest=${mapFitRequest};window.mapData=${JSON.stringify(mapData).replace(/</g, '\\u003c')};if(typeof initMap==='function'){initMap();}true;`;
 
   const activeIds = placeIds !== null ? placeIds : zoneIds;
   const activeIdSet = activeIds !== null ? new Set(activeIds) : null;
@@ -2651,49 +2651,12 @@ useEffect(() => {
   const dayGroups = panelState === 'expandido' ? agruparPorDia(panelItems) : [];
 
   const chips = chipsCarpetas(items || [], privateFolder);
-  const per = periodosDisponibles(items || []);
-  const posiciones = [
-    { id: null, label: 'Todo' },
-    ...(per && Array.isArray(per.periodos)
-      ? per.periodos.map((p) => ({ id: p.clave, label: p.etiqueta }))
-      : []),
-    ...(per && per.sinFecha ? [{ id: 'sin-fecha', label: 'Sin fecha' }] : []),
-  ];
-  const indicePeriodo = Math.max(
-    0,
-    posiciones.findIndex((p) => p.id === mapPeriodo)
-  );
-
   const cambiarChip = (chipId) => {
     setMapChip(chipId);
     setPlaceIds(null);
     setZoneIds(null);
+    solicitarAjusteMapa();
   };
-
-  const cambiarPeriodo = (periodoId) => {
-    setMapPeriodo(periodoId);
-    setPlaceIds(null);
-    setZoneIds(null);
-  };
-
-  const seleccionarPeriodoPorX = (x) => {
-    if (!sliderAncho || sliderAncho <= 0 || posiciones.length === 0) return;
-    const maxIdx = posiciones.length - 1;
-    const raw = maxIdx > 0 ? Math.round((x / sliderAncho) * maxIdx) : 0;
-    const indice = Math.max(0, Math.min(maxIdx, raw));
-    cambiarPeriodo(posiciones[indice].id);
-  };
-
-  const sliderResponder = PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: (evt) => {
-      seleccionarPeriodoPorX(evt.nativeEvent.locationX);
-    },
-    onPanResponderMove: (evt) => {
-      seleccionarPeriodoPorX(evt.nativeEvent.locationX);
-    },
-  });
 
   const handleMapMessage = (event) => {
     try {
@@ -2736,7 +2699,7 @@ useEffect(() => {
         style={{ flex: 1, backgroundColor: '#002e1a' }}
       />
 
-      {/* Orden visual: linea de tiempo arriba, chips debajo */}
+      {/* Chips de carpetas */}
       <View
         style={{
           position: 'absolute',
@@ -2744,12 +2707,10 @@ useEffect(() => {
           left: 12,
           right: 12,
           zIndex: 5,
-          flexDirection: 'column-reverse',
         }}
       >
         <FlatList
           horizontal
-          style={{ marginTop: GAP }}
           showsHorizontalScrollIndicator={false}
           data={chips}
           extraData={mapChip}
@@ -2787,115 +2748,6 @@ useEffect(() => {
             );
           }}
         />
-
-        <View
-          style={{
-            marginTop: 0,
-            backgroundColor: 'rgba(0, 46, 26, 0.88)',
-            borderColor: 'rgba(212, 175, 55, 0.4)',
-            borderWidth: 1,
-            borderRadius: 12,
-            paddingHorizontal: 14,
-            paddingVertical: 8,
-          }}
-        >
-          <Text
-            style={{
-              color: '#d4af37',
-              fontSize: 12,
-              fontWeight: '700',
-              textAlign: 'center',
-              marginBottom: 4,
-            }}
-          >
-            {(posiciones[indicePeriodo] && posiciones[indicePeriodo].label) || 'Todo'}
-          </Text>
-
-          <TouchableOpacity
-            activeOpacity={1}
-            onLayout={(e) => setSliderAncho(e.nativeEvent.layout.width)}
-            onPress={(e) => seleccionarPeriodoPorX(e.nativeEvent.locationX)}
-            style={{ height: 28, justifyContent: 'center' }}
-          >
-            <View
-              {...sliderResponder.panHandlers}
-              style={{
-                height: 28,
-                justifyContent: 'center',
-                position: 'relative',
-              }}
-            >
-              <View
-                pointerEvents="none"
-                style={{
-                  height: 3,
-                  borderRadius: 2,
-                  backgroundColor: 'rgba(212, 175, 55, 0.35)',
-                  width: '100%',
-                }}
-              />
-              {sliderAncho > 0 &&
-                posiciones.map((pos, idx) => {
-                  const x =
-                    posiciones.length > 1
-                      ? (idx / (posiciones.length - 1)) * sliderAncho
-                      : sliderAncho / 2;
-                  const esActivo = idx === indicePeriodo;
-                  return (
-                    <View
-                      key={String(pos.id === null ? 'todo' : pos.id)}
-                      pointerEvents="none"
-                      style={{
-                        position: 'absolute',
-                        left: x - 3,
-                        top: 11,
-                        width: 6,
-                        height: 6,
-                        borderRadius: 3,
-                        backgroundColor: esActivo
-                          ? '#d4af37'
-                          : 'rgba(255, 255, 255, 0.55)',
-                      }}
-                    />
-                  );
-                })}
-              {sliderAncho > 0 && (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    position: 'absolute',
-                    left:
-                      (posiciones.length > 1
-                        ? (indicePeriodo / (posiciones.length - 1)) * sliderAncho
-                        : sliderAncho / 2) - 9,
-                    top: 5,
-                    width: 18,
-                    height: 18,
-                    borderRadius: 9,
-                    backgroundColor: '#d4af37',
-                    borderWidth: 2,
-                    borderColor: '#002e1a',
-                  }}
-                />
-              )}
-            </View>
-          </TouchableOpacity>
-
-          <View
-            style={{
-              flexDirection: 'row',
-              justifyContent: 'space-between',
-              marginTop: 2,
-            }}
-          >
-            <Text style={{ color: 'rgba(255, 255, 255, 0.8)', fontSize: 10 }}>
-              {posiciones[0] ? posiciones[0].label : ''}
-            </Text>
-            <Text style={{ color: 'rgba(255, 255, 255, 0.8)', fontSize: 10 }}>
-              {posiciones.length > 0 ? posiciones[posiciones.length - 1].label : ''}
-            </Text>
-          </View>
-        </View>
       </View>
 
       <Text
@@ -4373,6 +4225,7 @@ function getMapHtml(zoomTopPx, tileTemplate, maxZoom) {
   var pinCache = {};
   var initialized = false;
   var hasFitted = false;
+  var lastFitRequest = 0;
 
   var pointers = {};
   var pointerOrder = [];
@@ -4854,6 +4707,16 @@ function getMapHtml(zoomTopPx, tileTemplate, maxZoom) {
     }
     if (!hasFitted && getData().length > 0) {
       fitBounds();
+      render();
+      emitZone();
+      return;
+    }
+    var fitReq = window.mapFitRequest || 0;
+    if (fitReq !== lastFitRequest) {
+      lastFitRequest = fitReq;
+      if (getData().length > 0) {
+        fitBounds();
+      }
       render();
       emitZone();
       return;

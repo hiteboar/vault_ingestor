@@ -1,12 +1,10 @@
-// 1) vault_mobile/mapLayoutCore.js
 const OVERLAY_TOP = 8;
-const TIMELINE_HEIGHT = 84;
 const CHIPS_HEIGHT = 36;
 const GAP = 8;
 const ZOOM_GAP = 12;
 const ZOOM_BUTTON = 40;
 const ZOOM_GAP_BUTTONS = 8;
-const ZOOM_TOP_PX = OVERLAY_TOP + TIMELINE_HEIGHT + GAP + CHIPS_HEIGHT + ZOOM_GAP; // 148
+const ZOOM_TOP_PX = OVERLAY_TOP + CHIPS_HEIGHT + ZOOM_GAP; // 56
 const ZOOM_BOTTOM_PX = ZOOM_TOP_PX + (2 * ZOOM_BUTTON) + ZOOM_GAP_BUTTONS; // 236
 const PANEL_BOTTOM = 0;
 const PANEL_RETRAIDO = 36;
@@ -29,7 +27,6 @@ function alturaPanel(estado, windowHeight) {
 
 module.exports = {
   OVERLAY_TOP,
-  TIMELINE_HEIGHT,
   CHIPS_HEIGHT,
   GAP,
   ZOOM_GAP,
