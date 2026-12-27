@@ -42,7 +42,7 @@ const { ZOOM_TOP_PX, alturaPanel, PANEL_BOTTOM, GAP, OVERLAY_TOP } = require('./
 const { TILE_URL_TEMPLATE, ATRIBUCION_MAPA, MAX_ZOOM_MAPA, tileUrl, userAgentMapa } = require('./tileCore');
 const { fechaHumana, lugarHumano, carpetaHumana, destinoSubida, miniaturaSubida, progresoHumano } = require('./previewCore');
 const { iniciales, colorAvatar, etiquetaRol, agruparPersonas, pasosInvitar, chipMapaCarpeta, carpetasSelector, esTimelineUnificado } = require('./familiaCore');
-const { CLAVE_ULTIMA_COMPROBACION, debeComprobarAuto, textoEstadoActualizacion } = require('./updatePolicy');
+const { CLAVE_ULTIMA_COMPROBACION, CLAVE_VERSION_AVISADA, debeAvisarVersion, normalizarVersion, textoEstadoActualizacion } = require('./updatePolicy');
 import { AppState } from 'react-native';
 import { Linking, Share } from 'react-native';
 import { useShareIntent } from 'expo-share-intent';
@@ -657,6 +657,13 @@ useEffect(() => {
       setUpdateUltima(ahoraMs);
 
       if (result.hasUpdate) {
+        const versionNueva = normalizarVersion(result.latestVersion);
+        try {
+          const avisada = await SecureStore.getItemAsync(CLAVE_VERSION_AVISADA);
+          if (debeAvisarVersion(avisada, versionNueva)) {
+            await SecureStore.setItemAsync(CLAVE_VERSION_AVISADA, versionNueva);
+          }
+        } catch (_) {}
         setUpdateInfo(result);
         setUpdateEstado('nueva');
         if (manual) {
@@ -827,7 +834,7 @@ useEffect(() => {
   useEffect(() => {
     checkConnection();
     let activo = true;
-    // Silent update check in background 3s after startup (max 1/dia)
+    // Silent update check in background 3s after every startup
     const updateTimer = setTimeout(async () => {
       let ultimaRaw = null;
       try {
@@ -838,9 +845,7 @@ useEffect(() => {
       if (Number.isFinite(ultimaNum) && ultimaNum > 0) {
         setUpdateUltima(ultimaNum);
       }
-      if (debeComprobarAuto(ultimaRaw, Date.now())) {
-        handleCheckUpdate(false);
-      }
+      handleCheckUpdate(false);
     }, 3000);
     return () => {
       activo = false;
