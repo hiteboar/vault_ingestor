@@ -21,11 +21,11 @@ def test_rediseno_fase1():
     assert "drawerOpen" not in content, "La lógica 'drawerOpen' debe estar ausente."
     assert "Side Menu Drawer" not in content, "El componente 'Side Menu Drawer' debe estar ausente."
 
-    # Assert: etiquetas Inicio Carpetas Subir Recuerdos Familia y bottomNav presentes
+    # Assert: etiquetas Inicio Carpetas Subir Imágenes Familia y bottomNav presentes
     assert "Inicio" in content, "La etiqueta 'Inicio' debe estar presente."
     assert "Carpetas" in content, "La etiqueta 'Carpetas' debe estar presente."
     assert "Subir" in content, "La etiqueta 'Subir' debe estar presente."
-    assert "Recuerdos" in content, "La etiqueta 'Recuerdos' debe estar presente."
+    assert "Imágenes" in content, "La etiqueta 'Imágenes' debe estar presente."
     assert "Familia" in content, "La etiqueta 'Familia' debe estar presente."
     assert "bottomNav" in content, "El componente 'bottomNav' debe estar presente."
 
