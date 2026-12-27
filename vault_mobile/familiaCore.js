@@ -320,6 +320,30 @@ function chipMapaCarpeta(carpeta, privateFolder) {
   return carpeta;
 }
 
+function carpetasSelector(items, privateFolder, role) {
+    const carpetas = new Set();
+    if (role === 'admin') {
+        carpetas.add('root');
+        if (typeof privateFolder === 'string' && privateFolder.trim() !== '') carpetas.add(privateFolder);
+        if (Array.isArray(items)) for (const item of items) {
+            if (item && typeof item.context === 'string' && item.context.trim() !== '') carpetas.add(item.context);
+        }
+    } else {
+        if (typeof privateFolder === 'string' && privateFolder.trim() !== '') carpetas.add(privateFolder);
+        if (Array.isArray(items)) for (const item of items) {
+            if (item && typeof item.context === 'string' && item.context.trim() !== '') {
+                if (item.context !== 'root' && !item.context.startsWith('privado_')) carpetas.add(item.context);
+            }
+        }
+    }
+    return Array.from(carpetas);
+}
+
+function esTimelineUnificado(currentFolder, privateFolder, role) {
+    return role !== 'admin' && typeof privateFolder === 'string' && privateFolder.trim() !== ''
+        && currentFolder === privateFolder;
+}
+
 module.exports = {
   iniciales,
   colorAvatar,
@@ -328,4 +352,6 @@ module.exports = {
   resumenCompartida,
   pasosInvitar,
   chipMapaCarpeta,
+  carpetasSelector,
+  esTimelineUnificado,
 };

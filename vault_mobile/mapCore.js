@@ -202,7 +202,7 @@ function periodosDisponibles(items) {
   return { periodos, sinFecha };
 }
 
-function chipsCarpetas(items, privateFolder = null) {
+function chipsCarpetas(items, privateFolder = null, role = null) {
   const lista = Array.isArray(items) ? items.filter((item) => item != null) : [];
   const tienePrivada = typeof privateFolder === 'string' && privateFolder.length > 0;
   let countMia = 0;
@@ -228,9 +228,9 @@ function chipsCarpetas(items, privateFolder = null) {
     }
   }
 
-  const chips = [{ id: 'todo', label: 'Todo', count: lista.length }];
+  const chips = [{ id: 'todo', label: role && role !== 'admin' ? 'Mi timeline' : 'Todo', count: lista.length }];
 
-  if (tienePrivada) {
+  if (tienePrivada && (!role || role === 'admin')) {
     chips.push({ id: 'mia', label: 'Mi timeline', count: countMia });
   }
 

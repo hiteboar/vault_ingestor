@@ -40,7 +40,7 @@ const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, agrupa
 const { ZOOM_TOP_PX, alturaPanel, PANEL_BOTTOM, GAP, OVERLAY_TOP } = require('./mapLayoutCore');
 const { TILE_URL_TEMPLATE, ATRIBUCION_MAPA, MAX_ZOOM_MAPA, tileUrl, userAgentMapa } = require('./tileCore');
 const { fechaHumana, lugarHumano, carpetaHumana, destinoSubida, miniaturaSubida, progresoHumano } = require('./previewCore');
-const { iniciales, colorAvatar, etiquetaRol, agruparPersonas, pasosInvitar, chipMapaCarpeta } = require('./familiaCore');
+const { iniciales, colorAvatar, etiquetaRol, agruparPersonas, pasosInvitar, chipMapaCarpeta, carpetasSelector, esTimelineUnificado } = require('./familiaCore');
 const { CLAVE_ULTIMA_COMPROBACION, debeComprobarAuto, textoEstadoActualizacion } = require('./updatePolicy');
 import { AppState } from 'react-native';
 import { Linking, Share } from 'react-native';
@@ -1903,7 +1903,7 @@ useEffect(() => {
           );
       }
       
-      const isTimeline = currentFolder === 'root';
+      const isTimeline = currentFolder === 'root' || esTimelineUnificado(currentFolder, privateFolder, role);
       const availableWidth = isTimeline ? width - 4 - 60 : width - 4;
       const rowItemWidth = Math.floor(availableWidth / COLUMN_COUNT) - 4;
       
@@ -1995,10 +1995,12 @@ useEffect(() => {
   };
 
   const getProcessedItems = () => {
+      const unificado = esTimelineUnificado(currentFolder, privateFolder, role);
+      const esTimeline = currentFolder === 'root' || unificado;
       let filtered = items.filter(i => {
-          if (currentFolder === 'root') {
+          if (esTimeline) {
               if (compressedMode) {
-                  if (i.context !== 'root') return false;
+                  if (i.context !== (unificado ? privateFolder : 'root')) return false;
               }
               if (selectedYear !== 'All') {
                   if (!i.timestamp.startsWith(selectedYear)) return false;
@@ -2008,8 +2010,9 @@ useEffect(() => {
           return i.context === currentFolder;
       });
 
-      if (currentFolder === 'root' && compressedMode) {
+      if (esTimeline && compressedMode) {
           Object.keys(foldersMeta).forEach(fName => {
+              if (unificado && (fName === privateFolder || fName === 'root')) return;
               const meta = foldersMeta[fName];
               if (meta && meta.date_range && meta.date_range.newest) {
                   if (selectedYear === 'All' || meta.date_range.newest.startsWith(selectedYear)) {
@@ -2025,7 +2028,7 @@ useEffect(() => {
           });
       }
 
-      if (sortMode === 'time' || currentFolder === 'root') {
+      if (sortMode === 'time' || esTimeline) {
           filtered.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
       } else if (sortMode === 'type') {
           filtered.sort((a, b) => {
@@ -2043,7 +2046,7 @@ useEffect(() => {
       filtered.forEach((item) => {
           let itemGroup = null;
           
-          if (currentFolder === 'root') {
+          if (esTimeline) {
              const dateStr = item.timestamp || '';
              itemGroup = dateStr.substring(0, 7); 
           } else if (sortMode === 'type') {
@@ -2057,7 +2060,7 @@ useEffect(() => {
                   pendingMarker = null;
               }
               
-              if (currentFolder === 'root') {
+              if (esTimeline) {
                   const [y, m] = itemGroup.split('-');
                   const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
                   pendingMarker = `${monthNames[parseInt(m, 10)-1] || ''}\n${y}`;
@@ -2225,15 +2228,7 @@ useEffect(() => {
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     style={{ flex: 1 }}
-                    data={[
-                        ...new Set([
-                            'root',
-                            ...(privateFolder ? [privateFolder] : []),
-                            ...items
-                                .map((i) => (i.context && i.context !== 'root' ? i.context : null))
-                                .filter(Boolean),
-                        ]),
-                    ]}
+                    data={carpetasSelector(items, privateFolder, role)}
                     keyExtractor={(f) => f}
                     renderItem={({ item: f }) => (
                         <TouchableOpacity
@@ -2264,7 +2259,7 @@ useEffect(() => {
             </View>)}
 
             {/* Timeline Filters (Year/Month) */}
-            {tab === 'recuerdos' && currentFolder === 'root' && (
+            {tab === 'recuerdos' && (currentFolder === 'root' || esTimelineUnificado(currentFolder, privateFolder, role)) && (
                 <View style={[styles.filterBar, { justifyContent: 'space-between' }]}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
                         <Text style={styles.filterLabel}>Filter:</Text>
@@ -2556,7 +2551,7 @@ useEffect(() => {
 
   const dayGroups = panelState === 'expandido' ? agruparPorDia(panelItems) : [];
 
-  const chips = chipsCarpetas(items || [], privateFolder);
+  const chips = chipsCarpetas(items || [], privateFolder, role);
   const cambiarChip = (chipId) => {
     setMapChip(chipId);
     setPlaceIds(null);
