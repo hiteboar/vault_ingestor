@@ -81,6 +81,11 @@ class TestMapaLayout(unittest.TestCase):
             content,
             "App.js debe usar 'top: OVERLAY_TOP'.",
         )
+        self.assertRegex(content, r"top: OVERLAY_TOP,\s+left: 0,\s+right: 0,")
+        self.assertIn("paddingHorizontal: 0", content)
+        self.assertRegex(content, r"left: 0,\s+zIndex: 21,")
+        self.assertIn("bottom: sheetHeight,", content)
+        self.assertNotIn("+ 84 + (panelState", content)
         self.assertIn(
             "bottom: PANEL_BOTTOM",
             content,

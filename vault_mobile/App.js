@@ -2672,8 +2672,8 @@ useEffect(() => {
         style={{
           position: 'absolute',
           top: OVERLAY_TOP,
-          left: 12,
-          right: 12,
+          left: 0,
+          right: 0,
           zIndex: 5,
         }}
       >
@@ -2685,8 +2685,8 @@ useEffect(() => {
           keyExtractor={(item, idx) =>
             String(item && item.id !== undefined ? item.id : idx)
           }
-          contentContainerStyle={{ paddingVertical: 2 }}
-          renderItem={({ item }) => {
+          contentContainerStyle={{ paddingVertical: 2, paddingHorizontal: 0 }}
+          renderItem={({ item, index }) => {
             const chipId = item.id !== undefined ? item.id : item.clave;
             const activo = chipId === mapChip;
             return (
@@ -2700,7 +2700,7 @@ useEffect(() => {
                   borderRadius: 16,
                   paddingHorizontal: 12,
                   paddingVertical: 6,
-                  marginRight: 8,
+                  marginRight: index === chips.length - 1 ? 0 : 8,
                 }}
               >
                 <Text
@@ -2722,13 +2722,13 @@ useEffect(() => {
         pointerEvents="none"
         style={{
           position: 'absolute',
-          right: 12,
+          left: 0,
           zIndex: 21,
           backgroundColor: 'rgba(0,46,26,0.75)',
           color: '#fff',
           fontSize: 10,
           padding: 4,
-          bottom: Math.max(insets.bottom, 8) + 84 + (panelState === 'expandido' ? Math.round(height * 0.62) : sheetHeight) + 6,
+          bottom: sheetHeight,
         }}
       >
         {ATRIBUCION_MAPA}
