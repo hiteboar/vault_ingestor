@@ -1,37 +1,15 @@
 'use strict';
 
 const CLAVE_ULTIMA_COMPROBACION = 'vault_update_last_check_ms';
-const MS_POR_DIA = 24 * 60 * 60 * 1000;
+const CLAVE_VERSION_AVISADA = 'vault_update_notified_version';
 
-function parsearTimestampMs(valor) {
-  if (valor === null || valor === undefined || typeof valor === 'boolean') {
-    return null;
-  }
-  if (typeof valor === 'number') {
-    return Number.isFinite(valor) && valor > 0 ? valor : null;
-  }
-  if (typeof valor === 'string') {
-    const limpio = valor.trim();
-    if (!limpio) return null;
-    const num = Number(limpio);
-    return Number.isFinite(num) && num > 0 ? num : null;
-  }
-  return null;
+function normalizarVersion(version) {
+  return typeof version === 'string' ? version.trim().replace(/^v/i, '') : '';
 }
 
-function debeComprobarAuto(ultimaMs, ahoraMs) {
-  const ahora =
-    typeof ahoraMs === 'number' && Number.isFinite(ahoraMs)
-      ? ahoraMs
-      : Date.now();
-  const ultima = parsearTimestampMs(ultimaMs);
-  if (ultima === null) {
-    return true;
-  }
-  if (ahora < ultima) {
-    return false;
-  }
-  return ahora - ultima >= MS_POR_DIA;
+function debeAvisarVersion(versionAvisada, versionNueva) {
+  const nueva = normalizarVersion(versionNueva);
+  return nueva !== '' && nueva !== normalizarVersion(versionAvisada);
 }
 
 function formatearVersion(version) {
@@ -64,7 +42,8 @@ function textoEstadoActualizacion(estado, versionActual, versionNueva) {
 
 module.exports = {
   CLAVE_ULTIMA_COMPROBACION,
-  MS_POR_DIA,
-  debeComprobarAuto,
+  CLAVE_VERSION_AVISADA,
+  debeAvisarVersion,
+  normalizarVersion,
   textoEstadoActualizacion,
 };
