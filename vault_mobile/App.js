@@ -3732,8 +3732,8 @@ useEffect(() => {
        {/* Share Intent Modal */}
        {showShareModal && (
             <Modal visible={true} transparent={true} animationType="slide" onRequestClose={() => { setShowShareModal(false); resetShareIntent(); }}>
-               <View style={styles.modalBg}>
-                    <View style={[styles.promptCard, { maxWidth: 360, width: '90%', maxHeight: height * 0.8 }]}>
+               <View style={[styles.modalBg, { justifyContent: 'flex-end' }]}>
+                    <View style={[styles.promptCard, { maxWidth: undefined, width: '100%', maxHeight: height * 0.85, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: Math.max(insets.bottom, 16) }]}>
                         <Text style={styles.promptTitle}>📥 Save Shared Files</Text>
                         <Text style={styles.promptSub}>Choose a folder destination in your Vault.</Text>
 
