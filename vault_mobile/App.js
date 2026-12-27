@@ -3196,7 +3196,7 @@ useEffect(() => {
               </View>
           </Modal>
       )}
-       {uploadMenuVisible && (<View style={[styles.uploadMenu,{bottom:Math.max(insets.bottom,8)+86,right:undefined,alignSelf:'center',position:'absolute',zIndex:1002}]}><View style={{paddingHorizontal:12,paddingTop:8,paddingBottom:4}}><Text style={{color:'#a7c4b5',fontSize:12}}>Se guardará en</Text><Text style={{color:'#d4af37',fontSize:15,fontWeight:'bold'}}>{destinoSubida(uploadTargetFolder ?? currentFolder, privateFolder)}</Text></View><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument} accessibilityLabel="Subir archivos"><MaterialCommunityIcons name="file-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}>Archivos</Text><Text style={{color:'#a7c4b5',fontSize:11}}>Documentos y cualquier archivo</Text></View></TouchableOpacity><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia} accessibilityLabel="Subir fotos o vídeos"><MaterialCommunityIcons name="image-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}>Fotos / Vídeos</Text><Text style={{color:'#a7c4b5',fontSize:11}}>Desde tu galería</Text></View></TouchableOpacity></View>)}
+        {uploadMenuVisible && (<View style={[styles.uploadMenu,{bottom:Math.max(insets.bottom,8)+86,right:undefined,alignSelf:'center',position:'absolute',zIndex:1002}]}><View style={{paddingHorizontal:12,paddingTop:8,paddingBottom:4}}><Text style={{color:'#a7c4b5',fontSize:12}}>Se guardará en</Text><Text style={{color:'#d4af37',fontSize:15,fontWeight:'bold'}}>{destinoSubida(uploadTargetFolder ?? currentFolder, privateFolder)}</Text></View><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument} accessibilityLabel="Subir archivos"><MaterialCommunityIcons name="file-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}numberOfLines={1}>Archivos</Text><Text numberOfLines={1} style={{color:'#a7c4b5',fontSize:11}}>Cualquier archivo</Text></View></TouchableOpacity><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia} accessibilityLabel="Subir fotos o vídeos"><MaterialCommunityIcons name="image-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}numberOfLines={1}>Fotos/Vídeos</Text><Text numberOfLines={1} style={{color:'#a7c4b5',fontSize:11}}>Tu galería</Text></View></TouchableOpacity></View>)}
 <View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
   <TouchableOpacity
     style={styles.bottomNavItem}
@@ -5189,9 +5189,9 @@ bottomNavLabelActive: {
   fontWeight: '700',
 },
 
-  uploadMenu: { position: 'absolute', bottom: 70, right: 0, backgroundColor: '#004d2b', borderRadius: 12, padding: 8, borderWidth: 1, borderColor: '#0a5c36', elevation: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 3.84, minWidth: 160, zIndex: 1001 },
+  uploadMenu: { position: 'absolute', bottom: 70, right: 0, backgroundColor: '#004d2b', borderRadius: 12, padding: 8, borderWidth: 1, borderColor: '#0a5c36', elevation: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 3.84, minWidth: 200, maxWidth: '86%', zIndex: 1001 },
   uploadMenuItem: { flexDirection: 'row', alignItems: 'center', padding: 12, gap: 10 },
-  uploadMenuText: { color: '#fff', fontSize: 14, fontWeight: '500' },
+  uploadMenuText: { color: '#fff', fontSize: 14, fontWeight: '500', flexShrink: 1 },
 });
 
 export default function App() {
