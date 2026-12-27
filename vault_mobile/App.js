@@ -567,7 +567,6 @@ useEffect(() => {
   };
   const [uploadMenuVisible, setUploadMenuVisible] = useState(false);
   const [uploadTargetFolder, setUploadTargetFolder] = useState(null);
-  const [destinoModalVisible, setDestinoModalVisible] = useState(false);
   const [uploadState, setUploadState] = useState(initialUploadState);
   const [isCancellingUpload, setIsCancellingUpload] = useState(false);
   const activeUploadCancelRef = React.useRef(null); // holds { cancel: fn } for current upload
@@ -1495,10 +1494,8 @@ useEffect(() => {
     const accion = accionBotonMas(tab, carpetaAbierta, selectedFolders.size);
     if (accion === 'crear') {
       setNewFolderModal(true);
-    } else if (accion === 'preguntar') {
-      setDestinoModalVisible(true);
     } else if (accion === 'subir') {
-      const destino = (tab === 'carpetas' && !carpetaAbierta && selectedFolders.size === 1) ? [...selectedFolders][0] : (carpetaAbierta ? currentFolder : null);
+      const destino = (tab === 'carpetas' && !carpetaAbierta && selectedFolders.size === 1) ? [...selectedFolders][0] : (tab === 'recuerdos' ? currentFolder : (carpetaAbierta ? currentFolder : null));
       setUploadTargetFolder(destino);
       setUploadMenuVisible(true);
     }
@@ -3721,24 +3718,6 @@ useEffect(() => {
            </View>
          </Modal>
        )}
-
-      <Modal visible={destinoModalVisible} transparent={true} animationType="fade" onRequestClose={() => setDestinoModalVisible(false)}>
-        <View style={styles.modalBg}>
-          <View style={styles.promptCard}>
-            <Text style={styles.promptTitle}>¿En qué carpeta?</Text>
-            <ScrollView style={{ maxHeight: 200, width: '100%' }}>
-              {listaCarpetas(items, foldersMeta, privateFolder, role).map((f) => (
-                <TouchableOpacity key={f.name} onPress={() => { setUploadTargetFolder(f.name); setDestinoModalVisible(false); setUploadMenuVisible(true); }} style={{ padding: 10 }}>
-                  <Text style={{ color: '#fff', fontSize: 16 }}>{(f.name === privateFolder ? '🔒 ' : '') + f.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-            <TouchableOpacity onPress={() => setDestinoModalVisible(false)} style={styles.button}>
-              <Text style={styles.buttonText}>Cancelar</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
 
        {/* Modal de nueva carpeta */}
        {newFolderModal && (
