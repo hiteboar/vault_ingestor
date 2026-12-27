@@ -599,6 +599,9 @@ useEffect(() => {
   const [showInfo, setShowInfo] = useState(false);
   const [fileInfo, setFileInfo] = useState(null);
   const [infoLoading, setInfoLoading] = useState(false);
+  const [gpsLatInput, setGpsLatInput] = useState('');
+  const [gpsLonInput, setGpsLonInput] = useState('');
+  const [gpsSaving, setGpsSaving] = useState(false);
   const [inviteModal, setInviteModal] = useState(false);
   const [inviteData, setInviteData] = useState(null);
   const [newFolderModal, setNewFolderModal] = useState(false);
@@ -1867,6 +1870,8 @@ useEffect(() => {
       try {
           const info = await api.fetchItemInfo(previewItem.id);
           setFileInfo(info);
+          setGpsLatInput(info.gps ? String(info.gps.lat) : '');
+          setGpsLonInput(info.gps ? String(info.gps.lon) : '');
       } catch (e) {
           Alert.alert('Sin información', 'No se pudo cargar la información del archivo. Comprueba la conexión.');
       } finally {
@@ -3175,12 +3180,30 @@ useEffect(() => {
                                       {fechaHumana(fileInfo.timestamp)}
                                   </Text>
                               </View>
-                              {fileInfo.gps && (
-                                  <View>
-                                      <Text style={styles.infoLabel}>Ubicación GPS</Text>
-                                      <Text style={styles.infoValue}>Lat: {fileInfo.gps.lat.toFixed(6)}, Lon: {fileInfo.gps.lon.toFixed(6)}</Text>
-                                  </View>
-                              )}
+                              <View>
+                                  <Text style={styles.infoLabel}>Ubicación GPS</Text>
+                                  <Text style={styles.infoValue}>{fileInfo.gps ? `Lat: ${fileInfo.gps.lat.toFixed(6)}, Lon: ${fileInfo.gps.lon.toFixed(6)}` : 'Sin ubicación'}</Text>
+                                  <TextInput style={styles.input} placeholder="Latitud (-90 a 90)" placeholderTextColor="#64748b" keyboardType="numbers-and-punctuation" value={gpsLatInput} onChangeText={setGpsLatInput} />
+                                  <TextInput style={[styles.input, {marginTop: 8}]} placeholder="Longitud (-180 a 180)" placeholderTextColor="#64748b" keyboardType="numbers-and-punctuation" value={gpsLonInput} onChangeText={setGpsLonInput} />
+                                  <TouchableOpacity style={[styles.button, {width: '100%', marginTop: 8}, gpsSaving && {opacity: 0.6}]} disabled={gpsSaving} onPress={async () => {
+                                      const lat = gpsLatInput.trim() ? Number(gpsLatInput.trim().replace(',', '.')) : NaN;
+                                      const lon = gpsLonInput.trim() ? Number(gpsLonInput.trim().replace(',', '.')) : NaN;
+                                      if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) { Alert.alert('Ubicación no válida', 'Latitud entre -90 y 90 y longitud entre -180 y 180.'); return; }
+                                      setGpsSaving(true);
+                                      try {
+                                          await api.updateItemGps(previewItem.id, lat, lon);
+                                          const gps = { lat, lon };
+                                          setFileInfo(prev => ({ ...prev, gps }));
+                                          setItems(prev => prev.map(i => i.id === previewItem.id ? { ...i, gps } : i));
+                                          setPreviewItem(prev => prev && prev.id === previewItem.id ? { ...prev, gps } : prev);
+                                          Alert.alert('Ubicación guardada', 'Se verá en el mapa.');
+                                      } catch (e) {
+                                          Alert.alert('No se pudo guardar', e?.response?.status === 403 ? 'Solo puedes editar tus imágenes o siendo administrador.' : 'Comprueba la conexión e inténtalo de nuevo.');
+                                      } finally { setGpsSaving(false); }
+                                  }}>
+                                      <Text style={styles.buttonText}>{gpsSaving ? 'Guardando…' : 'Guardar ubicación'}</Text>
+                                  </TouchableOpacity>
+                              </View>
                           </View>
                       ) : (
                           <Text style={{color: '#ef4444'}}>No se pudo cargar la información.</Text>
