@@ -2763,7 +2763,7 @@ useEffect(() => {
   );
 })()
       : (
-        <View style={styles.statsContainer}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.statsContainer, { paddingBottom: 32 }]} showsVerticalScrollIndicator={true}>
           {/* App Updates Card */}
           <View style={styles.statCard}>
              <View style={{flexDirection:'row', alignItems:'center', justifyContent:'space-between', marginBottom: 10}}>
@@ -2900,7 +2900,7 @@ useEffect(() => {
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
              <Text style={styles.logoutText}>Cerrar Sesión y Desvincular</Text>
           </TouchableOpacity>
-        </View>
+        </ScrollView>
       )}
 
       {/* Preview Modal */}
