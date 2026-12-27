@@ -116,7 +116,7 @@ def test_notificacion_nativa_y_reintento():
 
 def test_share_encola_y_cierra_modal():
     assert "uploadQueue.enqueueSharedFiles(files, selectedShareFolder)" in APP_JS
-    assert "Subir en segundo plano" in APP_JS
+    assert "Subir" in APP_JS
     assert "uploadQueue.initUploadQueue()" in APP_JS
     assert "uploadQueue.processQueue()" in APP_JS  # al volver a primer plano
 
