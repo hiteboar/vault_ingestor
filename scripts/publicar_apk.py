@@ -226,7 +226,7 @@ def plantilla_release(version: str, sha256: str, tamano: int | str) -> str:
 
 
 def apk_a_borrar(tmp_dir: str | Path, mantener: int) -> list[Path]:
-    """Devuelve las APKs temporales sobrantes ordenadas por mtime descendente."""
+    """Devuelve las APKs temporales sobrantes (manteniendo N más recientes) y todos los directorios temporales de build (`apk<digitos>` y `ci_local_vault_*`)."""
     if isinstance(mantener, bool) or not isinstance(mantener, int) or mantener < 0:
         raise ErrorPublicacion(
             f"mantener debe ser un entero >= 0, recibido: {mantener!r}"
@@ -246,7 +246,21 @@ def apk_a_borrar(tmp_dir: str | Path, mantener: int) -> list[Path]:
         key=lambda p: (encontradas[p], p.name),
         reverse=True,
     )
-    return ordenadas[mantener:]
+
+    dirs_tmp: dict[Path, float] = {}
+    for ruta in base.iterdir():
+        if ruta.is_dir() and not ruta.is_symlink() and (
+            re.fullmatch(r"apk[0-9]+", ruta.name)
+            or ruta.name.startswith("ci_local_vault_")
+        ):
+            dirs_tmp[ruta] = ruta.stat().st_mtime
+
+    dirs_ordenados = sorted(
+        dirs_tmp.keys(),
+        key=lambda p: (dirs_tmp[p], p.name),
+        reverse=True,
+    )
+    return ordenadas[mantener:] + dirs_ordenados
 
 
 def descargar(
@@ -456,11 +470,24 @@ def _llamar_plantilla(fn, valores, orden):
 
 
 def _git(repo, *args, check=True):
+    """Ejecuta git en repo; usa GITHUB_TOKEN vía credential.helper en push/fetch/pull."""
+    token = os.environ.get("GITHUB_TOKEN")
+    if args and args[0] in ("push", "fetch", "pull") and token:
+        cmd = [
+            "git",
+            "-c",
+            "credential.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f",
+            *args,
+        ]
+    else:
+        cmd = ["git", *args]
     res = subprocess.run(
-        ["git", *args], cwd=str(repo), capture_output=True, text=True
+        cmd, cwd=str(repo), env=_entorno(), capture_output=True, text=True
     )
     if check and res.returncode != 0:
         detalle = (res.stderr or res.stdout or "").strip()
+        if token:
+            detalle = detalle.replace(token, "***")
         raise ErrorPublicacion(f"git {' '.join(args)} falló: {detalle}")
     return res
 
@@ -612,13 +639,17 @@ def fase_publicar(
 
 
 def fase_limpiar(tmp_dir, mantener, dry_run) -> list:
+    """Borra APKs temporales sobrantes (unlink) y directorios temporales de build (shutil.rmtree)."""
     objetivos = apk_a_borrar(tmp_dir, mantener)
     rutas = []
     for ruta in objetivos:
         p = Path(ruta)
         rutas.append(str(p))
-        if not dry_run and p.exists():
-            p.unlink()
+        if not dry_run and (p.exists() or p.is_symlink()):
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
     return rutas
 
 
