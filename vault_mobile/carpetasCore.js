@@ -58,8 +58,24 @@ function idsDeCarpetas(items, nombres) {
         .map(i => i.id);
 }
 
+
+function accionBotonMas(tab, carpetaAbierta, numSeleccionadas) {
+    if (tab === 'carpetas') {
+        if (!carpetaAbierta && numSeleccionadas !== 1) {
+            return 'crear';
+        } else {
+            return 'subir';
+        }
+    } else if (tab === 'recuerdos') {
+        return 'preguntar';
+    } else {
+        return 'subir';
+    }
+}
+
 module.exports = {
     listaCarpetas,
     toggleSeleccion,
-    idsDeCarpetas
+    idsDeCarpetas,
+    accionBotonMas
 };
