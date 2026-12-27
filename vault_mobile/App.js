@@ -35,7 +35,7 @@ import * as uploadQueue from './uploadQueue';
 import * as SecureStore from 'expo-secure-store';
 import * as updater from './updater';
 const { runBulkDelete } = require('./bulkDeleteCore');
-const { listaCarpetas, toggleSeleccion, idsDeCarpetas } = require('./carpetasCore');
+const { listaCarpetas, toggleSeleccion, idsDeCarpetas, accionBotonMas } = require('./carpetasCore');
 const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } = require('./zoomCore');
 const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, agruparPorDia } = require('./mapCore');
 const { ZOOM_TOP_PX, alturaPanel, PANEL_BOTTOM, GAP, OVERLAY_TOP } = require('./mapLayoutCore');
@@ -566,6 +566,8 @@ useEffect(() => {
     statusText: ''
   };
   const [uploadMenuVisible, setUploadMenuVisible] = useState(false);
+  const [uploadTargetFolder, setUploadTargetFolder] = useState(null);
+  const [destinoModalVisible, setDestinoModalVisible] = useState(false);
   const [uploadState, setUploadState] = useState(initialUploadState);
   const [isCancellingUpload, setIsCancellingUpload] = useState(false);
   const activeUploadCancelRef = React.useRef(null); // holds { cancel: fn } for current upload
@@ -1210,7 +1212,8 @@ useEffect(() => {
     setError('El código QR no es válido para Vault.');
   };
 
-  const processUploads = async (assets) => {
+  const processUploads = async (assets, destinoParam) => {
+    const destinoSubidaEfectivo = destinoParam ?? uploadTargetFolder ?? currentFolder;
       setUploadMenuVisible(false);
       if (!assets || assets.length === 0) return;
 
@@ -1329,7 +1332,7 @@ useEffect(() => {
                   asset.uri, 
                   filename, 
                   mimeType, 
-                  currentFolder, 
+                  destinoSubidaEfectivo, 
                   originalDate, 
                   (prog) => {
                       let filePct = 0;
@@ -1483,9 +1486,29 @@ useEffect(() => {
       }
   };
 
+  const handleBotonMas = () => {
+    if (uploadMenuVisible) {
+      setUploadMenuVisible(false);
+      setUploadTargetFolder(null);
+      return;
+    }
+    const accion = accionBotonMas(tab, carpetaAbierta, selectedFolders.size);
+    if (accion === 'crear') {
+      setNewFolderModal(true);
+    } else if (accion === 'preguntar') {
+      setDestinoModalVisible(true);
+    } else if (accion === 'subir') {
+      const destino = (tab === 'carpetas' && !carpetaAbierta && selectedFolders.size === 1) ? [...selectedFolders][0] : (carpetaAbierta ? currentFolder : null);
+      setUploadTargetFolder(destino);
+      setUploadMenuVisible(true);
+    }
+  };
+
   const handlePickDocument = async () => {
     const result = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: true });
-    if (!result.canceled && result.assets && result.assets.length > 0) {
+    if (result.canceled || !result.assets || result.assets.length === 0) {
+      setUploadTargetFolder(null);
+    } else {
       processUploads(result.assets);
     }
   };
@@ -3173,7 +3196,7 @@ useEffect(() => {
               </View>
           </Modal>
       )}
-       {uploadMenuVisible && (<View style={[styles.uploadMenu,{bottom:Math.max(insets.bottom,8)+86,right:undefined,alignSelf:'center',position:'absolute',zIndex:1002}]}><View style={{paddingHorizontal:12,paddingTop:8,paddingBottom:4}}><Text style={{color:'#a7c4b5',fontSize:12}}>Se guardará en</Text><Text style={{color:'#d4af37',fontSize:15,fontWeight:'bold'}}>{destinoSubida(currentFolder, privateFolder)}</Text></View><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument} accessibilityLabel="Subir archivos"><MaterialCommunityIcons name="file-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}>Archivos</Text><Text style={{color:'#a7c4b5',fontSize:11}}>Documentos y cualquier archivo</Text></View></TouchableOpacity><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia} accessibilityLabel="Subir fotos o vídeos"><MaterialCommunityIcons name="image-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}>Fotos / Vídeos</Text><Text style={{color:'#a7c4b5',fontSize:11}}>Desde tu galería</Text></View></TouchableOpacity></View>)}
+       {uploadMenuVisible && (<View style={[styles.uploadMenu,{bottom:Math.max(insets.bottom,8)+86,right:undefined,alignSelf:'center',position:'absolute',zIndex:1002}]}><View style={{paddingHorizontal:12,paddingTop:8,paddingBottom:4}}><Text style={{color:'#a7c4b5',fontSize:12}}>Se guardará en</Text><Text style={{color:'#d4af37',fontSize:15,fontWeight:'bold'}}>{destinoSubida(uploadTargetFolder ?? currentFolder, privateFolder)}</Text></View><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument} accessibilityLabel="Subir archivos"><MaterialCommunityIcons name="file-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}>Archivos</Text><Text style={{color:'#a7c4b5',fontSize:11}}>Documentos y cualquier archivo</Text></View></TouchableOpacity><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia} accessibilityLabel="Subir fotos o vídeos"><MaterialCommunityIcons name="image-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}>Fotos / Vídeos</Text><Text style={{color:'#a7c4b5',fontSize:11}}>Desde tu galería</Text></View></TouchableOpacity></View>)}
 <View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
   <TouchableOpacity
     style={styles.bottomNavItem}
@@ -3219,7 +3242,7 @@ useEffect(() => {
   <TouchableOpacity
     style={styles.bottomNavUploadSlot}
     activeOpacity={0.85}
-    onPress={() => setUploadMenuVisible((prev) => !prev)}
+    onPress={handleBotonMas}
   >
     <View
       style={[
@@ -3699,6 +3722,24 @@ useEffect(() => {
          </Modal>
        )}
 
+      <Modal visible={destinoModalVisible} transparent={true} animationType="fade" onRequestClose={() => setDestinoModalVisible(false)}>
+        <View style={styles.modalBg}>
+          <View style={styles.promptCard}>
+            <Text style={styles.promptTitle}>¿En qué carpeta?</Text>
+            <ScrollView style={{ maxHeight: 200, width: '100%' }}>
+              {listaCarpetas(items, foldersMeta, privateFolder, role).map((f) => (
+                <TouchableOpacity key={f.name} onPress={() => { setUploadTargetFolder(f.name); setDestinoModalVisible(false); setUploadMenuVisible(true); }} style={{ padding: 10 }}>
+                  <Text style={{ color: '#fff', fontSize: 16 }}>{(f.name === privateFolder ? '🔒 ' : '') + f.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <TouchableOpacity onPress={() => setDestinoModalVisible(false)} style={styles.button}>
+              <Text style={styles.buttonText}>Cancelar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
        {/* Modal de nueva carpeta */}
        {newFolderModal && (
             <Modal visible={true} transparent={true} animationType="fade">
@@ -3887,10 +3928,10 @@ useEffect(() => {
        )}
 
         {/* Custom Gallery Picker Modal */}
-        <Modal visible={galleryVisible} animationType="slide" onRequestClose={() => setGalleryVisible(false)}>
+        <Modal visible={galleryVisible} animationType="slide" onRequestClose={() => { setGalleryVisible(false); setUploadTargetFolder(null); }}>
           <View style={{ flex: 1, backgroundColor: '#002e1a', paddingTop: insets.top, paddingBottom: insets.bottom }}>
             <View style={styles.galleryHeader}>
-              <TouchableOpacity onPress={() => setGalleryVisible(false)} style={{ padding: 10 }}>
+              <TouchableOpacity onPress={() => { setGalleryVisible(false); setUploadTargetFolder(null); }} style={{ padding: 10 }}>
                 <MaterialCommunityIcons name="close" size={24} color="#fff" />
               </TouchableOpacity>
               <Text style={{ color: '#fff', fontSize: 18, fontWeight: 'bold' }}>Seleccionar archivos</Text>
