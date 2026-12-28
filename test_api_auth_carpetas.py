@@ -122,10 +122,59 @@ def test_3_crear_carpeta_admin_e_invalidos(auth_env):
     client, real_auth, api_main, storage = auth_env
     admin_h = admin_headers(client, real_auth)
 
-    # Standard no puede crear carpeta
-    token_std, _, _ = invitar_y_canjear(client, admin_h, "UserStd", ["fotos"])
-    resp_std = client.post("/api/folders", headers={"x-device-token": token_std}, json={"name": "otra"})
-    assert resp_std.status_code == 403
+    # Standard puede crear su propia carpeta
+    token_std, _, user_id_std = invitar_y_canjear(client, admin_h, "UserStd", ["fotos"])
+    headers_std = {"x-device-token": token_std}
+    resp_std = client.post("/api/folders", headers=headers_std, json={"name": "otra"})
+    assert resp_std.status_code == 200
+    data_std = resp_std.json()
+    assert data_std["status"] == "success"
+    assert data_std["folder"] == "otra"
+    assert data_std["owner_user_id"] == user_id_std
+    assert (storage / "uploaded_files" / data_std["folder"]).exists()
+
+    # Al principio solo el creador y admin ven la carpeta; otro standard no
+    resp_list_owner = client.get("/api/folders", headers=headers_std)
+    assert resp_list_owner.status_code == 200
+    assert "otra" in resp_list_owner.json()
+
+    resp_list_admin = client.get("/api/folders", headers=admin_h)
+    assert resp_list_admin.status_code == 200
+    assert "otra" in resp_list_admin.json()
+
+    token_std2, _, user_id_std2 = invitar_y_canjear(client, admin_h, "UserStd2", ["fotos"])
+    headers_std2 = {"x-device-token": token_std2}
+    resp_list_std2 = client.get("/api/folders", headers=headers_std2)
+    assert resp_list_std2.status_code == 200
+    assert "otra" not in resp_list_std2.json()
+
+    # Otro standard no puede compartir una carpeta que no es suya
+    resp_share_std2 = client.post(
+        "/api/folders/otra/share",
+        headers=headers_std2,
+        json={"user_id": user_id_std2, "share": True},
+    )
+    assert resp_share_std2.status_code == 403
+
+    # El dueño sí puede compartirla y entonces el otro standard la ve
+    resp_share_owner = client.post(
+        "/api/folders/otra/share",
+        headers=headers_std,
+        json={"user_id": user_id_std2, "share": True},
+    )
+    assert resp_share_owner.status_code == 200
+
+    resp_list_std2_after = client.get("/api/folders", headers=headers_std2)
+    assert resp_list_std2_after.status_code == 200
+    assert "otra" in resp_list_std2_after.json()
+
+    # Standard no puede invitar usuarios (solo admin)
+    resp_invite_std = client.post(
+        "/api/auth/invite",
+        headers=headers_std,
+        json={"name": "UserNoPermitido", "folders": ["fotos"]},
+    )
+    assert resp_invite_std.status_code == 403
 
     # Admin crea carpeta válida ("2026" y "ROOT" son permitidas según correcciones)
     for name in ["fotos", "2026", "ROOT"]:
