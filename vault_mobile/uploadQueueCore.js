@@ -200,6 +200,25 @@ function useBackgroundDirect(entry) {
   return !entry.size || entry.size <= BACKGROUND_DIRECT_MAX_BYTES;
 }
 
+function discardFailed(queue) {
+  const entries = Array.isArray(queue) ? queue : [];
+  const remaining = [];
+  const removed = [];
+  for (const entry of entries) {
+    if (entry && entry.status === 'failed') {
+      removed.push(entry);
+    } else {
+      remaining.push(entry);
+    }
+  }
+  return { queue: remaining, removed };
+}
+
+function cancelAllEntries(queue) {
+  const entries = Array.isArray(queue) ? queue : [];
+  return { queue: [], removed: [...entries] };
+}
+
 module.exports = {
   MAX_QUEUE_ATTEMPTS,
   BACKGROUND_DIRECT_MAX_BYTES,
@@ -215,4 +234,6 @@ module.exports = {
   useBackgroundDirect,
   queueProgress,
   missingChunks,
+  discardFailed,
+  cancelAllEntries,
 };

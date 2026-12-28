@@ -22,6 +22,7 @@ let listeners = new Set();
 let currentProgress = null; // { id, percent, loadedBytes, totalBytes }
 let activeCancel = null;
 let activeEntryId = null;
+let cancelRequested = false;
 let nativeListenersReady = false;
 
 const emit = () => {
@@ -306,8 +307,9 @@ export const processQueue = async () => {
   } catch (error) {
     currentProgress = null;
     const message = error && error.message ? error.message : 'Error de subida';
-    if (message.includes('cancel')) {
+    if (cancelRequested || message.includes('cancel')) {
       // Cancelacion manual: se retira de la cola y se borra la copia.
+      cancelRequested = false;
       await removeEntry(entry);
     } else {
       const fresh = queue.find((item) => item.id === entry.id) || entry;
@@ -340,10 +342,48 @@ export const retryFailed = async () => {
 };
 
 export const cancelCurrent = async () => {
+  await loadQueue();
+  cancelRequested = true;
+  if (wakeTimer) {
+    clearTimeout(wakeTimer);
+    wakeTimer = null;
+  }
+  const toRemove = queue.filter((entry) => entry.id !== activeEntryId);
+  if (toRemove.length) {
+    queue = queue.filter((entry) => entry.id === activeEntryId);
+    await saveQueue();
+    emit();
+    for (const entry of toRemove) {
+      if (entry.localUri) {
+        try { await FileSystem.deleteAsync(entry.localUri, { idempotent: true }); } catch (_) {}
+      }
+    }
+  }
   if (activeCancel) {
     try { await activeCancel(); } catch (_) {}
   }
+  if (!processing) {
+    cancelRequested = false;
+    currentProgress = null;
+    emit();
+  }
 };
+
+export const discardFailed = async () => {
+  await loadQueue();
+  const r = core.discardFailed(queue);
+  queue = r.queue;
+  await saveQueue();
+  emit();
+  for (const entry of r.removed) {
+    if (entry.localUri) {
+      try { await FileSystem.deleteAsync(entry.localUri, { idempotent: true }); } catch (_) {}
+    }
+  }
+  scheduleWake();
+  processQueue();
+};
+---
 
 export const initUploadQueue = async () => {
   await loadQueue();
