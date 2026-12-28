@@ -605,6 +605,10 @@ useEffect(() => {
   const [gpsLatInput, setGpsLatInput] = useState('');
   const [gpsLonInput, setGpsLonInput] = useState('');
   const [gpsSaving, setGpsSaving] = useState(false);
+const [moveIds, setMoveIds] = useState(null);
+  const [moveFolders, setMoveFolders] = useState([]);
+  const [moveLoading, setMoveLoading] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [inviteModal, setInviteModal] = useState(false);
   const [inviteData, setInviteData] = useState(null);
   const [newFolderModal, setNewFolderModal] = useState(false);
@@ -1036,6 +1040,55 @@ useEffect(() => {
             }
         ]
     );
+  };
+
+const etiquetaCarpetaDestino = (f) => {
+    if (!f || f === 'root') return 'Timeline';
+    if (f === privateFolder) return 'Mi timeline';
+    return f;
+  };
+
+  const abrirMover = (ids) => {
+    if (!ids || ids.length === 0) return;
+    setMoveIds(ids);
+    setMoveLoading(true);
+    api.fetchFolders()
+      .then((folders) => {
+        setMoveFolders(Array.isArray(folders) ? folders : []);
+      })
+      .catch(() => {
+        Alert.alert('No se pudo mover', 'No se pudieron cargar tus carpetas. Comprueba la conexión.');
+        setMoveIds(null);
+      })
+      .finally(() => {
+        setMoveLoading(false);
+      });
+  };
+
+  const ejecutarMover = async (folder) => {
+    if (moving || !moveIds) return;
+    const ids = moveIds;
+    const etiqueta = etiquetaCarpetaDestino(folder);
+    setMoving(true);
+    try {
+      const res = await api.moveItems(ids, folder);
+      const n = res?.count || ids.length;
+      setMoveIds(null);
+      setSelectedItems(new Set());
+      setSelectionMode(false);
+      setPreviewItem(prev => (prev && ids.includes(prev.id) ? { ...prev, context: folder } : prev));
+      await loadData();
+      Alert.alert('Movido', n === 1 ? `1 archivo movido a ${etiqueta}.` : `${n} archivos movidos a ${etiqueta}.`);
+    } catch (e) {
+      Alert.alert(
+        'No se pudo mover',
+        e?.response?.status === 403
+          ? 'Solo puedes mover tus imágenes a carpetas a las que tienes acceso.'
+          : 'Comprueba la conexión e inténtalo de nuevo.'
+      );
+    } finally {
+      setMoving(false);
+    }
   };
 
   const handleBulkDelete = async () => {
@@ -2254,6 +2307,19 @@ useEffect(() => {
                       <MaterialCommunityIcons name="download" size={24} color="#d4af37" />
                       <Text style={{color: '#d4af37', fontSize: 11, marginTop: 2}}>Descargar</Text>
                   </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => abrirMover(Array.from(selectedItems))}
+                    disabled={deleting || downloading || moving}
+                    accessibilityLabel="Mover seleccionados"
+                    style={{
+                      alignItems: 'center',
+                      marginRight: 20,
+                      opacity: deleting || downloading || moving ? 0.5 : 1,
+                    }}
+                  >
+                    <MaterialCommunityIcons name="folder-move-outline" size={24} color="#d4af37" />
+                    <Text style={{ fontSize: 11, color: '#d4af37', marginTop: 2 }}>Mover</Text>
+                  </TouchableOpacity>
                   <TouchableOpacity disabled={deleting || downloading} onPress={handleBulkDelete} style={{alignItems: 'center', opacity: (deleting || downloading) ? 0.4 : 1}} accessibilityLabel="Eliminar seleccionados">
                       <MaterialCommunityIcons name="trash-can-outline" size={24} color="#ef4444" />
                       <Text style={{color: '#ef4444', fontSize: 11, marginTop: 2}}>Eliminar</Text>
@@ -3182,6 +3248,18 @@ useEffect(() => {
                           </TouchableOpacity>
                           <Text style={{color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 4}}>Info</Text>
                       </View>
+                      {(role === 'admin' || previewItem.owner === myUserId) && (
+                        <View style={{ alignItems: 'center', width: 60 }}>
+                          <TouchableOpacity
+                            style={styles.modalActionCircle}
+                            onPress={() => abrirMover([previewItem.id])}
+                            accessibilityLabel="Mover"
+                          >
+                            <MaterialCommunityIcons name="folder-move-outline" size={24} color="#fff" />
+                          </TouchableOpacity>
+                          <Text style={{ color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 4 }}>Mover</Text>
+                        </View>
+                      )}
                       {role === 'admin' && (
                           <View style={{alignItems: 'center', width: 60}}>
                               <TouchableOpacity 
@@ -3258,6 +3336,54 @@ useEffect(() => {
                   </View>
               </View>
           </Modal>
+      )}
+      {moveIds && (
+        <Modal
+          visible={true}
+          transparent={true}
+          animationType="slide"
+          onRequestClose={() => {
+            if (!moving) setMoveIds(null);
+          }}
+        >
+          <View style={styles.modalBg}>
+            <View style={styles.promptCard}>
+              <Text style={styles.promptTitle}>Mover a carpeta</Text>
+              <Text style={{ color: '#a7c4b5', marginBottom: 12 }}>
+                {moveIds.length === 1 ? '1 archivo' : `${moveIds.length} archivos`}
+              </Text>
+              {moveLoading ? (
+                <ActivityIndicator size="large" color="#d4af37" />
+              ) : moveFolders.length === 0 ? (
+                <Text style={{ color: '#a7c4b5' }}>No tienes carpetas disponibles.</Text>
+              ) : (
+                <ScrollView style={{ maxHeight: 320 }}>
+                  {moveFolders.map((f) => (
+                    <TouchableOpacity
+                      key={f}
+                      style={styles.folderSelectItem}
+                      disabled={moving}
+                      onPress={() => ejecutarMover(f)}
+                      accessibilityLabel={`Mover a ${etiquetaCarpetaDestino(f)}`}
+                    >
+                      <Text style={styles.folderSelectItemText}>{etiquetaCarpetaDestino(f)}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+              {moving && (
+                <ActivityIndicator size="small" color="#d4af37" style={{ marginVertical: 8 }} />
+              )}
+              <TouchableOpacity
+                style={[styles.button, { width: '100%', marginTop: 12 }, moving && { opacity: 0.6 }]}
+                disabled={moving}
+                onPress={() => setMoveIds(null)}
+              >
+                <Text style={styles.buttonText}>Cancelar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
       )}
         {uploadMenuVisible && (<View style={[styles.uploadMenu,{bottom:Math.max(insets.bottom,8)+86,right:undefined,alignSelf:'center',position:'absolute',zIndex:1002}]}><View style={{paddingHorizontal:12,paddingTop:8,paddingBottom:4}}><Text style={{color:'#a7c4b5',fontSize:12}}>Se guardará en</Text><Text style={{color:'#d4af37',fontSize:15,fontWeight:'bold'}}>{destinoSubida(uploadTargetFolder ?? currentFolder, privateFolder)}</Text></View><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickDocument} accessibilityLabel="Subir archivos"><MaterialCommunityIcons name="file-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}numberOfLines={1}>Archivos</Text><Text numberOfLines={1} style={{color:'#a7c4b5',fontSize:11}}>Cualquier archivo</Text></View></TouchableOpacity><TouchableOpacity style={styles.uploadMenuItem} onPress={handlePickMedia} accessibilityLabel="Subir fotos o vídeos"><MaterialCommunityIcons name="image-outline" size={22} color="#d4af37" /><View style={{marginLeft:10,flex:1}}><Text style={styles.uploadMenuText}numberOfLines={1}>Fotos/Vídeos</Text><Text numberOfLines={1} style={{color:'#a7c4b5',fontSize:11}}>Tu galería</Text></View></TouchableOpacity></View>)}
 <View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
