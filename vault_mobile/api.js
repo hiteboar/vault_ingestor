@@ -215,6 +215,13 @@ export const fetchItemInfo = async (itemId) => {
     return resp.data;
 };
 
+export const updateItemGps = async (itemId, lat, lon) => {
+    const client = await getClient();
+    if (!client) throw new Error('Sin conexión con tu galería.');
+    const resp = await client.put(`/api/items/${itemId}/gps`, { lat, lon });
+    return resp.data;
+};
+
 export const getMediaUrl = async (item) => {
     const { url, token } = await getConnection();
     const encodedPath = item.web_path.split('/').map(segment => encodeURIComponent(segment)).join('/');

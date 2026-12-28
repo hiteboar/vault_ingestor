@@ -67,7 +67,7 @@ function accionBotonMas(tab, carpetaAbierta, numSeleccionadas) {
             return 'subir';
         }
     } else if (tab === 'recuerdos') {
-        return 'preguntar';
+        return 'subir';
     } else {
         return 'subir';
     }

@@ -570,7 +570,6 @@ useEffect(() => {
   };
   const [uploadMenuVisible, setUploadMenuVisible] = useState(false);
   const [uploadTargetFolder, setUploadTargetFolder] = useState(null);
-  const [destinoModalVisible, setDestinoModalVisible] = useState(false);
   const [uploadState, setUploadState] = useState(initialUploadState);
   const [isCancellingUpload, setIsCancellingUpload] = useState(false);
   const activeUploadCancelRef = React.useRef(null); // holds { cancel: fn } for current upload
@@ -603,6 +602,9 @@ useEffect(() => {
   const [showInfo, setShowInfo] = useState(false);
   const [fileInfo, setFileInfo] = useState(null);
   const [infoLoading, setInfoLoading] = useState(false);
+  const [gpsLatInput, setGpsLatInput] = useState('');
+  const [gpsLonInput, setGpsLonInput] = useState('');
+  const [gpsSaving, setGpsSaving] = useState(false);
   const [inviteModal, setInviteModal] = useState(false);
   const [inviteData, setInviteData] = useState(null);
   const [newFolderModal, setNewFolderModal] = useState(false);
@@ -1518,10 +1520,8 @@ useEffect(() => {
     const accion = accionBotonMas(tab, carpetaAbierta, selectedFolders.size);
     if (accion === 'crear') {
       setNewFolderModal(true);
-    } else if (accion === 'preguntar') {
-      setDestinoModalVisible(true);
     } else if (accion === 'subir') {
-      const destino = (tab === 'carpetas' && !carpetaAbierta && selectedFolders.size === 1) ? [...selectedFolders][0] : (carpetaAbierta ? currentFolder : null);
+      const destino = (tab === 'carpetas' && !carpetaAbierta && selectedFolders.size === 1) ? [...selectedFolders][0] : (tab === 'recuerdos' ? currentFolder : (carpetaAbierta ? currentFolder : null));
       setUploadTargetFolder(destino);
       setUploadMenuVisible(true);
     }
@@ -1893,6 +1893,8 @@ useEffect(() => {
       try {
           const info = await api.fetchItemInfo(previewItem.id);
           setFileInfo(info);
+          setGpsLatInput(info.gps ? String(info.gps.lat) : '');
+          setGpsLonInput(info.gps ? String(info.gps.lon) : '');
       } catch (e) {
           Alert.alert('Sin información', 'No se pudo cargar la información del archivo. Comprueba la conexión.');
       } finally {
@@ -2275,7 +2277,7 @@ useEffect(() => {
                         <MaterialCommunityIcons name="arrow-left" size={28} color="#d4af37" />
                     </TouchableOpacity>
                 )}
-                <Text style={styles.headerTitle}>{tab === 'familia' ? 'Ajustes' : tab === 'carpetas' ? 'Carpetas' : tab === 'recuerdos' ? 'Recuerdos' : 'Inicio'}</Text>
+                <Text style={styles.headerTitle}>{tab === 'familia' ? 'Ajustes' : tab === 'carpetas' ? 'Carpetas' : tab === 'recuerdos' ? 'Imágenes' : 'Inicio'}</Text>
             </View>
             <View style={{flexDirection: 'row', alignItems:'center'}}>
                 <TouchableOpacity onPress={() => loadData(true)} disabled={loading} style={{marginRight: 20}}>
@@ -2520,7 +2522,7 @@ useEffect(() => {
 
             {/* Static bottom progress bar */}
             {uploadState.active && (
-                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#004d2b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.35, shadowRadius: 4, zIndex: 100 }}>
+                <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#004d2b', padding: 14, paddingBottom: Math.max(insets.bottom, 14) + 14, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.35, shadowRadius: 4, zIndex: 100 }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                         <Text style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={1} ellipsizeMode="middle">
                             {isCancellingUpload ? 'Cancelando...' : `Subiendo ${uploadState.currentFileName || 'archivo'} a ${destinoSubida(currentFolder, privateFolder)}`}
@@ -2536,6 +2538,9 @@ useEffect(() => {
                                             setIsCancellingUpload(true);
                                             if (activeUploadCancelRef.current) {
                                                 activeUploadCancelRef.current();
+                                            } else {
+                                                setIsCancellingUpload(false);
+                                                setUploadState(initialUploadState);
                                             }
                                         }}
                                     ]
@@ -2567,18 +2572,35 @@ useEffect(() => {
 
             {/* Cola persistente de compartidos (tarea 42) */}
             {queueEntries.length > 0 && !uploadState.active && (
-                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#004d2b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, zIndex: 100 }}>
+                <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#004d2b', padding: 14, paddingBottom: Math.max(insets.bottom, 14) + 14, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, zIndex: 100 }}>
                     {queueEntries.some((entry) => entry.status === 'failed') ? (
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Text style={{ color: '#fca5a5', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={2}>
                                 {queueEntries.filter((entry) => entry.status === 'failed').length} subida(s) sin completar, guardadas en Vault
                             </Text>
-                            <TouchableOpacity
-                                onPress={() => uploadQueue.retryFailed()}
-                                style={{ backgroundColor: '#d4af37', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
-                            >
-                                <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>Reintentar</Text>
-                            </TouchableOpacity>
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                <TouchableOpacity
+                                    onPress={() => uploadQueue.retryFailed()}
+                                    style={{ backgroundColor: '#d4af37', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
+                                >
+                                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>Reintentar</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={() => {
+                                        Alert.alert(
+                                            'Cancelar subidas',
+                                            'Se descartarán las subidas sin completar y su copia encolada.',
+                                            [
+                                                { text: 'No', style: 'cancel' },
+                                                { text: 'Sí, cancelar', style: 'destructive', onPress: () => uploadQueue.discardFailed() }
+                                            ]
+                                        );
+                                    }}
+                                    style={{ backgroundColor: '#ef4444', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4, marginLeft: 6 }}
+                                >
+                                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>✕ Cancelar</Text>
+                                </TouchableOpacity>
+                            </View>
                         </View>
                     ) : (
                         <View>
@@ -3201,12 +3223,30 @@ useEffect(() => {
                                       {fechaHumana(fileInfo.timestamp)}
                                   </Text>
                               </View>
-                              {fileInfo.gps && (
-                                  <View>
-                                      <Text style={styles.infoLabel}>Ubicación GPS</Text>
-                                      <Text style={styles.infoValue}>Lat: {fileInfo.gps.lat.toFixed(6)}, Lon: {fileInfo.gps.lon.toFixed(6)}</Text>
-                                  </View>
-                              )}
+                              <View>
+                                  <Text style={styles.infoLabel}>Ubicación GPS</Text>
+                                  <Text style={styles.infoValue}>{fileInfo.gps ? `Lat: ${fileInfo.gps.lat.toFixed(6)}, Lon: ${fileInfo.gps.lon.toFixed(6)}` : 'Sin ubicación'}</Text>
+                                  <TextInput style={styles.input} placeholder="Latitud (-90 a 90)" placeholderTextColor="#64748b" keyboardType="numbers-and-punctuation" value={gpsLatInput} onChangeText={setGpsLatInput} />
+                                  <TextInput style={[styles.input, {marginTop: 8}]} placeholder="Longitud (-180 a 180)" placeholderTextColor="#64748b" keyboardType="numbers-and-punctuation" value={gpsLonInput} onChangeText={setGpsLonInput} />
+                                  <TouchableOpacity style={[styles.button, {width: '100%', marginTop: 8}, gpsSaving && {opacity: 0.6}]} disabled={gpsSaving} onPress={async () => {
+                                      const lat = gpsLatInput.trim() ? Number(gpsLatInput.trim().replace(',', '.')) : NaN;
+                                      const lon = gpsLonInput.trim() ? Number(gpsLonInput.trim().replace(',', '.')) : NaN;
+                                      if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) { Alert.alert('Ubicación no válida', 'Latitud entre -90 y 90 y longitud entre -180 y 180.'); return; }
+                                      setGpsSaving(true);
+                                      try {
+                                          await api.updateItemGps(previewItem.id, lat, lon);
+                                          const gps = { lat, lon };
+                                          setFileInfo(prev => ({ ...prev, gps }));
+                                          setItems(prev => prev.map(i => i.id === previewItem.id ? { ...i, gps } : i));
+                                          setPreviewItem(prev => prev && prev.id === previewItem.id ? { ...prev, gps } : prev);
+                                          Alert.alert('Ubicación guardada', 'Se verá en el mapa.');
+                                      } catch (e) {
+                                          Alert.alert('No se pudo guardar', e?.response?.status === 403 ? 'Solo puedes editar tus imágenes o siendo administrador.' : 'Comprueba la conexión e inténtalo de nuevo.');
+                                      } finally { setGpsSaving(false); }
+                                  }}>
+                                      <Text style={styles.buttonText}>{gpsSaving ? 'Guardando…' : 'Guardar ubicación'}</Text>
+                                  </TouchableOpacity>
+                              </View>
                           </View>
                       ) : (
                           <Text style={{color: '#ef4444'}}>No se pudo cargar la información.</Text>
@@ -3306,7 +3346,7 @@ useEffect(() => {
       color={tab === 'recuerdos' ? '#d4af37' : '#a7c4b5'}
     />
     <Text style={[styles.bottomNavLabel, tab === 'recuerdos' && styles.bottomNavLabelActive]}>
-      Recuerdos
+      Imágenes
     </Text>
   </TouchableOpacity>
 
@@ -3744,24 +3784,6 @@ useEffect(() => {
            </View>
          </Modal>
        )}
-
-      <Modal visible={destinoModalVisible} transparent={true} animationType="fade" onRequestClose={() => setDestinoModalVisible(false)}>
-        <View style={styles.modalBg}>
-          <View style={styles.promptCard}>
-            <Text style={styles.promptTitle}>¿En qué carpeta?</Text>
-            <ScrollView style={{ maxHeight: 200, width: '100%' }}>
-              {listaCarpetas(items, foldersMeta, privateFolder, role).map((f) => (
-                <TouchableOpacity key={f.name} onPress={() => { setUploadTargetFolder(f.name); setDestinoModalVisible(false); setUploadMenuVisible(true); }} style={{ padding: 10 }}>
-                  <Text style={{ color: '#fff', fontSize: 16 }}>{(f.name === privateFolder ? '🔒 ' : '') + f.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-            <TouchableOpacity onPress={() => setDestinoModalVisible(false)} style={styles.button}>
-              <Text style={styles.buttonText}>Cancelar</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
 
       {shareFolderName && (
         <Modal visible={true} transparent={true} animationType="slide">

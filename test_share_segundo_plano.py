@@ -100,8 +100,8 @@ def test_copia_propia_y_cola_persistente():
     assert "pending_uploads/" in QUEUE_JS
     assert "documentDirectory}upload_queue.json" in QUEUE_JS
     assert "FileSystem.copyAsync" in QUEUE_JS
-    # La copia solo se borra al retirar la entrada (exito o cancelacion).
-    assert QUEUE_JS.count("deleteAsync(entry.localUri") == 1
+    # La copia solo se borra al retirar la entrada (exito, cancelacion o descarte).
+    assert QUEUE_JS.count("deleteAsync(entry.localUri") == 3
 
 
 def test_notificacion_nativa_y_reintento():

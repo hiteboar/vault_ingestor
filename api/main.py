@@ -11,7 +11,7 @@ import psutil
 from fastapi import FastAPI, HTTPException, Body, Header, UploadFile, File, Form, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import io
 import time
 from datetime import datetime, timezone
@@ -556,8 +556,8 @@ class ConfigUpdate(BaseModel):
     value: str
 
 class LocationUpdate(BaseModel):
-    lat: float
-    lon: float
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
 
 class PinVerify(BaseModel):
     pin: str
