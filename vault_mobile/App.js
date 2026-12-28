@@ -546,6 +546,9 @@ useEffect(() => {
 
   const [status, setStatus] = useState(null);
   const [role, setRole] = useState('standard');
+  const [myUserId, setMyUserId] = useState(null);
+  const [shareFolderName, setShareFolderName] = useState(null);
+  const [shareUsers, setShareUsers] = useState([]);
   const [currentFolder, setCurrentFolder] = useState('root');
   const [foldersMeta, setFoldersMeta] = useState({});
   const [sortMode, setSortMode] = useState('time');
@@ -912,6 +915,7 @@ useEffect(() => {
       const me = await api.getMe();
       setRole(me.role);
       setPrivateFolder(me.private_folder || null);
+      if (me.user_id) setMyUserId(me.user_id);
       const allowedFolders = me.allowed_folders || [];
       if (me.role !== 'admin' && currentFolder === 'root') {
           const initialFolder = me.private_folder || allowedFolders[0];
@@ -1130,7 +1134,26 @@ useEffect(() => {
 
   const abrirCarpeta = (name) => { setCurrentFolder(name); setCarpetaAbierta(true); };
   const irMapaCarpeta = (name) => { setMapChip(chipMapaCarpeta(name, privateFolder)); solicitarAjusteMapa(); setTab('inicio'); setView('map'); setUploadMenuVisible(false); };
-  const compartirCarpeta = (name) => { setSelectedInviteFolders([name]); openInviteConfig(); };
+  const compartirCarpeta = async (name) => {
+    setShareFolderName(name);
+    try {
+      const users = await api.listUsers();
+      setShareUsers(users);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const toggleShareUser = async (targetUserId, currentStatus) => {
+    if (!shareFolderName) return;
+    const newShare = !currentStatus;
+    try {
+      await api.shareFolder(shareFolderName, targetUserId, newShare);
+      await loadData(false);
+    } catch (e) {
+      Alert.alert('Error', e.message || 'Error al actualizar acceso');
+    }
+  };
   const toggleCarpetaSeleccionada = (name) => setSelectedFolders((prev) => toggleSeleccion(prev, name));
   const descargarCarpetas = () => handleBulkDownload(idsDeCarpetas(items, Array.from(selectedFolders)));
   const eliminarCarpetas = () => {
@@ -2441,7 +2464,7 @@ useEffect(() => {
                   <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
                     <TouchableOpacity onPress={() => abrirCarpeta(f.name)} style={{ flex: 1, alignItems: 'center', padding: 8, backgroundColor: '#0a5c36', borderRadius: 8 }}><Text style={{ color: '#fff', fontWeight: 'bold' }}>Abrir</Text></TouchableOpacity>
                     <TouchableOpacity onPress={() => irMapaCarpeta(f.name)} style={{ flex: 1, alignItems: 'center', padding: 8, backgroundColor: '#0a5c36', borderRadius: 8 }}><Text style={{ color: '#fff', fontWeight: 'bold' }}>Mapa</Text></TouchableOpacity>
-                    {role === 'admin' && f.name !== 'root' && f.name !== privateFolder && <TouchableOpacity onPress={() => compartirCarpeta(f.name)} style={{ flex: 1, alignItems: 'center', padding: 8, backgroundColor: '#d4af37', borderRadius: 8 }}><Text style={{ color: '#002e1a', fontWeight: 'bold' }}>Compartir</Text></TouchableOpacity>}
+                    {(role === 'admin' || (foldersMeta[f.name] && foldersMeta[f.name].owner_user_id === myUserId)) && f.name !== 'root' && f.name !== privateFolder && <TouchableOpacity onPress={() => compartirCarpeta(f.name)} style={{ flex: 1, alignItems: 'center', padding: 8, backgroundColor: '#d4af37', borderRadius: 8 }}><Text style={{ color: '#002e1a', fontWeight: 'bold' }}>Compartir</Text></TouchableOpacity>}
                   </View>
                 </TouchableOpacity>
               );
@@ -2499,7 +2522,7 @@ useEffect(() => {
 
             {/* Static bottom progress bar */}
             {uploadState.active && (
-                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#004d2b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.35, shadowRadius: 4, zIndex: 100 }}>
+                <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#004d2b', padding: 14, paddingBottom: Math.max(insets.bottom, 14) + 14, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.35, shadowRadius: 4, zIndex: 100 }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                         <Text style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={1} ellipsizeMode="middle">
                             {isCancellingUpload ? 'Cancelando...' : `Subiendo ${uploadState.currentFileName || 'archivo'} a ${destinoSubida(currentFolder, privateFolder)}`}
@@ -2515,6 +2538,9 @@ useEffect(() => {
                                             setIsCancellingUpload(true);
                                             if (activeUploadCancelRef.current) {
                                                 activeUploadCancelRef.current();
+                                            } else {
+                                                setIsCancellingUpload(false);
+                                                setUploadState(initialUploadState);
                                             }
                                         }}
                                     ]
@@ -2546,18 +2572,35 @@ useEffect(() => {
 
             {/* Cola persistente de compartidos (tarea 42) */}
             {queueEntries.length > 0 && !uploadState.active && (
-                <View style={{ position: 'absolute', bottom: Math.max(insets.bottom, 15) + 85, left: 15, right: 15, backgroundColor: '#004d2b', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, zIndex: 100 }}>
+                <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#004d2b', padding: 14, paddingBottom: Math.max(insets.bottom, 14) + 14, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderWidth: 1, borderColor: '#0a5c36', elevation: 8, zIndex: 100 }}>
                     {queueEntries.some((entry) => entry.status === 'failed') ? (
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Text style={{ color: '#fca5a5', fontSize: 13, fontWeight: 'bold', flex: 1, marginRight: 8 }} numberOfLines={2}>
                                 {queueEntries.filter((entry) => entry.status === 'failed').length} subida(s) sin completar, guardadas en Vault
                             </Text>
-                            <TouchableOpacity
-                                onPress={() => uploadQueue.retryFailed()}
-                                style={{ backgroundColor: '#d4af37', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
-                            >
-                                <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>Reintentar</Text>
-                            </TouchableOpacity>
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                <TouchableOpacity
+                                    onPress={() => uploadQueue.retryFailed()}
+                                    style={{ backgroundColor: '#d4af37', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 }}
+                                >
+                                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>Reintentar</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={() => {
+                                        Alert.alert(
+                                            'Cancelar subidas',
+                                            'Se descartarán las subidas sin completar y su copia encolada.',
+                                            [
+                                                { text: 'No', style: 'cancel' },
+                                                { text: 'Sí, cancelar', style: 'destructive', onPress: () => uploadQueue.discardFailed() }
+                                            ]
+                                        );
+                                    }}
+                                    style={{ backgroundColor: '#ef4444', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4, marginLeft: 6 }}
+                                >
+                                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: 'bold' }}>✕ Cancelar</Text>
+                                </TouchableOpacity>
+                            </View>
                         </View>
                     ) : (
                         <View>
@@ -3741,6 +3784,32 @@ useEffect(() => {
            </View>
          </Modal>
        )}
+
+      {shareFolderName && (
+        <Modal visible={true} transparent={true} animationType="slide">
+          <View style={{flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)', padding: 20}}>
+            <View style={{backgroundColor: 'white', padding: 20, borderRadius: 10, maxHeight: '80%'}}>
+              <Text style={{fontSize: 18, fontWeight: 'bold', marginBottom: 15}}>Compartir carpeta: {shareFolderName}</Text>
+              <ScrollView>
+                {shareUsers.filter(u => u.user_id !== myUserId && u.role !== 'admin').map(user => {
+                  const isShared = foldersMeta[shareFolderName]?.shared_with && foldersMeta[shareFolderName].shared_with.includes(user.user_id);
+                  return (
+                    <View key={user.user_id} style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#eee'}}>
+                      <Text>{user.name || user.username || user.email}</Text>
+                      <TouchableOpacity onPress={() => toggleShareUser(user.user_id, isShared)} style={{padding: 6, backgroundColor: isShared ? '#e74c3c' : '#2ecc71', borderRadius: 5}}>
+                        <Text style={{color: 'white'}}>{isShared ? 'Compartido' : 'Sin acceso'}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
+              </ScrollView>
+              <TouchableOpacity onPress={() => setShareFolderName(null)} style={{marginTop: 15, padding: 10, backgroundColor: '#333', borderRadius: 5, alignItems: 'center'}}>
+                <Text style={{color: 'white'}}>Cerrar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+      )}
 
        {/* Modal de nueva carpeta */}
        {newFolderModal && (

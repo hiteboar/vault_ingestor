@@ -643,6 +643,7 @@ async def get_folders_meta(x_device_token: Optional[str] = Header(None)):
         
     role = device.get("role", "standard")
     allowed_folders = device.get("allowed_folders", [])
+    owners = _load_folder_owners()
     
     metadata_cache.refresh_if_changed()
     # Agrupar timestamps por carpeta desde la caché en RAM
@@ -664,23 +665,66 @@ async def get_folders_meta(x_device_token: Optional[str] = Header(None)):
         # Verificar permisos
         if role == "admin" or folder_name in allowed_folders or "*" in allowed_folders:
             timestamps.sort()
+            owner_entry = owners.get(folder_name) if isinstance(owners.get(folder_name), dict) else {}
             meta_dict[folder_name] = {
                 "date_range": {
                     "oldest": timestamps[0],
                     "newest": timestamps[-1]
-                }
+                },
+                "owner_user_id": owner_entry.get("owner_user_id"),
+                "shared_with": list(owner_entry.get("shared_with") or []),
             }
+
+    base_upload = STORAGE_DIR / "uploaded_files"
+    if base_upload.exists():
+        for entry_path in base_upload.iterdir():
+            if not entry_path.is_dir():
+                continue
+            folder_name = entry_path.name
+            if folder_name == "root" or re.match(r'^\d{4}$', folder_name) or folder_name in meta_dict:
+                continue
+            if role == "admin" or folder_name in allowed_folders or "*" in allowed_folders:
+                owner_entry = owners.get(folder_name) if isinstance(owners.get(folder_name), dict) else {}
+                meta_dict[folder_name] = {
+                    "date_range": None,
+                    "owner_user_id": owner_entry.get("owner_user_id"),
+                    "shared_with": list(owner_entry.get("shared_with") or []),
+                }
                         
     return meta_dict
+
+def _folder_owners_path() -> Path:
+    return STORAGE_DIR / ".vault" / "folder_owners.json"
+
+
+def _load_folder_owners() -> dict:
+    path = _folder_owners_path()
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_folder_owners(data: dict) -> None:
+    path = _folder_owners_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+class FolderShareRequest(BaseModel):
+    user_id: str
+    share: bool = True
+
 
 @app.post("/api/folders")
 async def create_folder(data: FolderCreate, x_device_token: Optional[str] = Header(None)):
     """Creates a new physical folder in storage."""
-    device = auth.get_device_info(x_device_token)
-    if not device:
-        raise HTTPException(status_code=401, detail="No autorizado")
-    if device.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admins can create folders")
+    device = _require_device(x_device_token)
         
     # Limpiar el nombre de la carpeta
     clean_name = "".join(c for c in data.name if c.isalnum() or c in (" ", "-", "_")).strip()
@@ -688,12 +732,74 @@ async def create_folder(data: FolderCreate, x_device_token: Optional[str] = Head
         raise HTTPException(status_code=400, detail="Invalid folder name")
         
     folder_path = STORAGE_DIR / "uploaded_files" / clean_name
+    owners = _load_folder_owners()
+    existing_entry = owners.get(clean_name) if isinstance(owners.get(clean_name), dict) else None
+    role = device.get("role", "standard")
+    user_id = device.get("user_id")
+    allowed_folders = device.get("allowed_folders", [])
+    is_admin = role == "admin"
+    is_owner = bool(existing_entry and user_id and existing_entry.get("owner_user_id") == user_id)
+    has_access = clean_name in allowed_folders or "*" in allowed_folders
+    if folder_path.exists() and not (is_admin or is_owner or has_access):
+        raise HTTPException(status_code=409, detail="Ya existe una carpeta con ese nombre")
+
+    owner_user_id = user_id or "admin"
     try:
         folder_path.mkdir(parents=True, exist_ok=True)
+        if clean_name not in owners:
+            owners[clean_name] = {"owner_user_id": owner_user_id, "shared_with": []}
+            _save_folder_owners(owners)
+        else:
+            owner_user_id = owners[clean_name].get("owner_user_id") or owner_user_id
+        if user_id:
+            auth.grant_folder_to_user(user_id, clean_name)
         log_audit("CREATE_FOLDER", folder_path, device)
-        return {"status": "success", "folder": clean_name}
+        return {"status": "success", "folder": clean_name, "owner_user_id": owner_user_id}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/folders/{folder_name}/share")
+async def share_folder(
+    folder_name: str,
+    data: FolderShareRequest,
+    x_device_token: Optional[str] = Header(None),
+):
+    """Shares or revokes access to a folder for a target user."""
+    device = _require_device(x_device_token)
+    folder_path = STORAGE_DIR / "uploaded_files" / folder_name
+    if folder_name == "root" or not folder_path.exists() or not folder_path.is_dir():
+        raise HTTPException(status_code=404, detail="Carpeta no encontrada")
+
+    owners = _load_folder_owners()
+    entry = owners.get(folder_name) if isinstance(owners.get(folder_name), dict) else None
+    owner_user_id = entry.get("owner_user_id") if entry else None
+    is_admin = device.get("role") == "admin"
+    is_owner = bool(owner_user_id and device.get("user_id") == owner_user_id)
+    if not (is_admin or is_owner):
+        raise HTTPException(status_code=403, detail="No autorizado para compartir esta carpeta")
+
+    target_user_id = data.user_id.strip()
+    if not target_user_id:
+        raise HTTPException(status_code=400, detail="user_id inválido")
+
+    if not entry:
+        entry = {"owner_user_id": device.get("user_id") or "admin", "shared_with": []}
+    shared_with = list(entry.get("shared_with") or [])
+    if data.share:
+        auth.grant_folder_to_user(target_user_id, folder_name)
+        if target_user_id not in shared_with:
+            shared_with.append(target_user_id)
+    else:
+        auth.revoke_folder_from_user(target_user_id, folder_name)
+        shared_with = [u for u in shared_with if u != target_user_id]
+    entry["shared_with"] = shared_with
+    owners[folder_name] = entry
+    _save_folder_owners(owners)
+    log_audit("SHARE_FOLDER" if data.share else "UNSHARE_FOLDER", folder_path, device)
+    return {"folder": folder_name, "shared_with": shared_with}
 
 def _carpeta_item(item, saved_path):
     try:
@@ -1539,6 +1645,12 @@ async def update_device_folders(
     if res is None:
         raise HTTPException(status_code=404, detail="Device not found")
     return {"device": res}
+
+
+@app.get("/api/auth/users")
+async def list_users(x_device_token: Optional[str] = Header(None)):
+    _require_device(x_device_token)
+    return {"users": auth.list_users()}
 
 
 @app.delete("/api/auth/users/{user_id}/devices")
