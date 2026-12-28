@@ -383,7 +383,6 @@ export const discardFailed = async () => {
   scheduleWake();
   processQueue();
 };
----
 
 export const initUploadQueue = async () => {
   await loadQueue();
