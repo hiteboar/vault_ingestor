@@ -2575,6 +2575,164 @@ async def batch_delete(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class MoveItemsRequest(BaseModel):
+    ids: List[str]
+    folder: str
+
+
+@app.post("/api/items/move")
+async def move_items(
+    req: MoveItemsRequest,
+    x_device_token: Optional[str] = Header(None),
+):
+    device = _require_device(x_device_token)
+
+    unique_ids = list(dict.fromkeys(req.ids))
+    if not unique_ids:
+        raise HTTPException(status_code=400, detail="Debe especificar al menos un item")
+
+    folder = req.folder.strip()
+    if not folder or "/" in folder or "\\" in folder or folder in (".", ".."):
+        raise HTTPException(status_code=400, detail="Nombre de carpeta inválido")
+
+    role = device.get("role", "standard")
+    allowed_folders = device.get("allowed_folders", [])
+    if role != "admin" and folder not in allowed_folders and "*" not in allowed_folders:
+        raise HTTPException(status_code=403, detail="No autorizado para mover a esta carpeta")
+
+    base_upload = STORAGE_DIR / "uploaded_files"
+    if folder == "root":
+        now = datetime.now()
+        dest_dir = base_upload / str(now.year) / f"{now.month:02d}"
+    else:
+        dest_dir = base_upload / folder
+        if not dest_dir.exists() or not dest_dir.is_dir():
+            raise HTTPException(status_code=404, detail="Carpeta destino no encontrada")
+
+    if not META_LOG.exists():
+        raise HTTPException(status_code=404, detail="Metadata log not found")
+
+    with open(META_LOG, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+
+    requested_set = set(unique_ids)
+    found = {}
+    for idx, line in enumerate(lines):
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        item_id = item.get("id") or hashlib.md5(
+            item.get("saved_path", "unknown").encode()
+        ).hexdigest()
+        if item_id in requested_set:
+            found[item_id] = (idx, item)
+
+    plan = []
+    planned_dests = set()
+    for item_id in unique_ids:
+        if item_id not in found:
+            raise HTTPException(status_code=404, detail=f"Item no encontrado: {item_id}")
+        idx, item = found[item_id]
+        if not _puede_gestionar(device, item):
+            raise HTTPException(status_code=403, detail="No autorizado para mover este item")
+        saved_path_str = item.get("saved_path")
+        src_path = Path(saved_path_str) if saved_path_str else None
+        if not src_path or not src_path.exists():
+            raise HTTPException(status_code=404, detail=f"Archivo no encontrado: {item_id}")
+
+        old_context = item.get("context") or "root"
+        if old_context == folder:
+            noop = True
+            dst_path = src_path
+        else:
+            noop = False
+            fname = src_path.name
+            candidate = dest_dir / fname
+            if candidate.exists() or str(candidate.resolve()) in planned_dests:
+                candidate = dest_dir / f"{int(time.time())}_{fname}"
+                if candidate.exists() or str(candidate.resolve()) in planned_dests:
+                    candidate = dest_dir / f"{item_id}_{fname}"
+            dst_path = candidate
+
+        planned_dests.add(str(dst_path.resolve()))
+        plan.append({
+            "id": item_id,
+            "line_idx": idx,
+            "item": item,
+            "old_context": old_context,
+            "src": src_path,
+            "dst": dst_path,
+            "noop": noop,
+        })
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    moved_physical = []
+    try:
+        for entry in plan:
+            if not entry["noop"]:
+                shutil.move(str(entry["src"]), str(entry["dst"]))
+                moved_physical.append((entry["src"], entry["dst"]))
+    except Exception as e:
+        for src, dst in reversed(moved_physical):
+            try:
+                shutil.move(str(dst), str(src))
+            except Exception:
+                pass
+        raise HTTPException(status_code=500, detail=f"Error moviendo archivos: {e}")
+
+    new_lines = list(lines)
+    for entry in plan:
+        item = entry["item"]
+        item["id"] = entry["id"]
+        item["context"] = folder
+        item["saved_path"] = str(entry["dst"])
+        item["reported_path"] = str(entry["dst"])
+        item.pop("web_path", None)
+        new_lines[entry["line_idx"]] = json.dumps(item) + "\n"
+
+    try:
+        with open(META_LOG, "w", encoding="utf-8") as f:
+            f.writelines(new_lines)
+    except Exception as e:
+        for src, dst in reversed(moved_physical):
+            try:
+                shutil.move(str(dst), str(src))
+            except Exception:
+                pass
+        raise HTTPException(status_code=500, detail=f"Error actualizando metadatos: {e}")
+
+    affected_folders = {folder}
+    for entry in plan:
+        item = entry["item"]
+        metadata_cache.update(item)
+        if not entry["noop"]:
+            hash_index.discard_path(entry["src"])
+            sha256 = item.get("sha256")
+            if sha256:
+                owner = item.get("owner")
+                dedup_key = (
+                    f"{folder}|{owner}|{sha256}"
+                    if owner and owner != "admin"
+                    else sha256
+                )
+                hash_index.add(dedup_key, entry["dst"])
+        if entry["old_context"]:
+            affected_folders.add(entry["old_context"])
+        log_audit("MOVE_ITEM", entry["dst"], device)
+
+    for folder_name in affected_folders:
+        update_folder_meta(folder_name)
+
+    moved_ids = [entry["id"] for entry in plan]
+    return {
+        "status": "success",
+        "moved": moved_ids,
+        "folder": folder,
+        "count": len(moved_ids),
+    }
+
+
 # No static mount under /api/media (tarea 31): it served the whole
 # project directory (including .env) without authentication. Media is
 # served only through the authenticated /api/media/file and

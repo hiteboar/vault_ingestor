@@ -201,6 +201,13 @@ export const renameMapPlace = async (placeId, nombre) => {
     return resp.data;
 };
 
+export const moveItems = async (ids, folder) => {
+  const client = await getClient();
+  if (!client) throw new Error('No client available');
+  const resp = await client.post('/api/items/move', { ids, folder });
+  return resp.data;
+};
+
 export const fetchFoldersMeta = async () => {
     const client = await getClient();
     if (!client) throw new Error('Sin conexión con tu galería.');
