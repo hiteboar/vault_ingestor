@@ -567,7 +567,6 @@ useEffect(() => {
   };
   const [uploadMenuVisible, setUploadMenuVisible] = useState(false);
   const [uploadTargetFolder, setUploadTargetFolder] = useState(null);
-  const [destinoModalVisible, setDestinoModalVisible] = useState(false);
   const [uploadState, setUploadState] = useState(initialUploadState);
   const [isCancellingUpload, setIsCancellingUpload] = useState(false);
   const activeUploadCancelRef = React.useRef(null); // holds { cancel: fn } for current upload
@@ -600,6 +599,9 @@ useEffect(() => {
   const [showInfo, setShowInfo] = useState(false);
   const [fileInfo, setFileInfo] = useState(null);
   const [infoLoading, setInfoLoading] = useState(false);
+  const [gpsLatInput, setGpsLatInput] = useState('');
+  const [gpsLonInput, setGpsLonInput] = useState('');
+  const [gpsSaving, setGpsSaving] = useState(false);
   const [inviteModal, setInviteModal] = useState(false);
   const [inviteData, setInviteData] = useState(null);
   const [newFolderModal, setNewFolderModal] = useState(false);
@@ -1495,10 +1497,8 @@ useEffect(() => {
     const accion = accionBotonMas(tab, carpetaAbierta, selectedFolders.size);
     if (accion === 'crear') {
       setNewFolderModal(true);
-    } else if (accion === 'preguntar') {
-      setDestinoModalVisible(true);
     } else if (accion === 'subir') {
-      const destino = (tab === 'carpetas' && !carpetaAbierta && selectedFolders.size === 1) ? [...selectedFolders][0] : (carpetaAbierta ? currentFolder : null);
+      const destino = (tab === 'carpetas' && !carpetaAbierta && selectedFolders.size === 1) ? [...selectedFolders][0] : (tab === 'recuerdos' ? currentFolder : (carpetaAbierta ? currentFolder : null));
       setUploadTargetFolder(destino);
       setUploadMenuVisible(true);
     }
@@ -1870,6 +1870,8 @@ useEffect(() => {
       try {
           const info = await api.fetchItemInfo(previewItem.id);
           setFileInfo(info);
+          setGpsLatInput(info.gps ? String(info.gps.lat) : '');
+          setGpsLonInput(info.gps ? String(info.gps.lon) : '');
       } catch (e) {
           Alert.alert('Sin información', 'No se pudo cargar la información del archivo. Comprueba la conexión.');
       } finally {
@@ -2252,7 +2254,7 @@ useEffect(() => {
                         <MaterialCommunityIcons name="arrow-left" size={28} color="#d4af37" />
                     </TouchableOpacity>
                 )}
-                <Text style={styles.headerTitle}>{tab === 'familia' ? 'Ajustes' : tab === 'carpetas' ? 'Carpetas' : tab === 'recuerdos' ? 'Recuerdos' : 'Inicio'}</Text>
+                <Text style={styles.headerTitle}>{tab === 'familia' ? 'Ajustes' : tab === 'carpetas' ? 'Carpetas' : tab === 'recuerdos' ? 'Imágenes' : 'Inicio'}</Text>
             </View>
             <View style={{flexDirection: 'row', alignItems:'center'}}>
                 <TouchableOpacity onPress={() => loadData(true)} disabled={loading} style={{marginRight: 20}}>
@@ -3198,12 +3200,30 @@ useEffect(() => {
                                       {fechaHumana(fileInfo.timestamp)}
                                   </Text>
                               </View>
-                              {fileInfo.gps && (
-                                  <View>
-                                      <Text style={styles.infoLabel}>Ubicación GPS</Text>
-                                      <Text style={styles.infoValue}>Lat: {fileInfo.gps.lat.toFixed(6)}, Lon: {fileInfo.gps.lon.toFixed(6)}</Text>
-                                  </View>
-                              )}
+                              <View>
+                                  <Text style={styles.infoLabel}>Ubicación GPS</Text>
+                                  <Text style={styles.infoValue}>{fileInfo.gps ? `Lat: ${fileInfo.gps.lat.toFixed(6)}, Lon: ${fileInfo.gps.lon.toFixed(6)}` : 'Sin ubicación'}</Text>
+                                  <TextInput style={styles.input} placeholder="Latitud (-90 a 90)" placeholderTextColor="#64748b" keyboardType="numbers-and-punctuation" value={gpsLatInput} onChangeText={setGpsLatInput} />
+                                  <TextInput style={[styles.input, {marginTop: 8}]} placeholder="Longitud (-180 a 180)" placeholderTextColor="#64748b" keyboardType="numbers-and-punctuation" value={gpsLonInput} onChangeText={setGpsLonInput} />
+                                  <TouchableOpacity style={[styles.button, {width: '100%', marginTop: 8}, gpsSaving && {opacity: 0.6}]} disabled={gpsSaving} onPress={async () => {
+                                      const lat = gpsLatInput.trim() ? Number(gpsLatInput.trim().replace(',', '.')) : NaN;
+                                      const lon = gpsLonInput.trim() ? Number(gpsLonInput.trim().replace(',', '.')) : NaN;
+                                      if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) { Alert.alert('Ubicación no válida', 'Latitud entre -90 y 90 y longitud entre -180 y 180.'); return; }
+                                      setGpsSaving(true);
+                                      try {
+                                          await api.updateItemGps(previewItem.id, lat, lon);
+                                          const gps = { lat, lon };
+                                          setFileInfo(prev => ({ ...prev, gps }));
+                                          setItems(prev => prev.map(i => i.id === previewItem.id ? { ...i, gps } : i));
+                                          setPreviewItem(prev => prev && prev.id === previewItem.id ? { ...prev, gps } : prev);
+                                          Alert.alert('Ubicación guardada', 'Se verá en el mapa.');
+                                      } catch (e) {
+                                          Alert.alert('No se pudo guardar', e?.response?.status === 403 ? 'Solo puedes editar tus imágenes o siendo administrador.' : 'Comprueba la conexión e inténtalo de nuevo.');
+                                      } finally { setGpsSaving(false); }
+                                  }}>
+                                      <Text style={styles.buttonText}>{gpsSaving ? 'Guardando…' : 'Guardar ubicación'}</Text>
+                                  </TouchableOpacity>
+                              </View>
                           </View>
                       ) : (
                           <Text style={{color: '#ef4444'}}>No se pudo cargar la información.</Text>
@@ -3303,7 +3323,7 @@ useEffect(() => {
       color={tab === 'recuerdos' ? '#d4af37' : '#a7c4b5'}
     />
     <Text style={[styles.bottomNavLabel, tab === 'recuerdos' && styles.bottomNavLabelActive]}>
-      Recuerdos
+      Imágenes
     </Text>
   </TouchableOpacity>
 
@@ -3741,24 +3761,6 @@ useEffect(() => {
            </View>
          </Modal>
        )}
-
-      <Modal visible={destinoModalVisible} transparent={true} animationType="fade" onRequestClose={() => setDestinoModalVisible(false)}>
-        <View style={styles.modalBg}>
-          <View style={styles.promptCard}>
-            <Text style={styles.promptTitle}>¿En qué carpeta?</Text>
-            <ScrollView style={{ maxHeight: 200, width: '100%' }}>
-              {listaCarpetas(items, foldersMeta, privateFolder, role).map((f) => (
-                <TouchableOpacity key={f.name} onPress={() => { setUploadTargetFolder(f.name); setDestinoModalVisible(false); setUploadMenuVisible(true); }} style={{ padding: 10 }}>
-                  <Text style={{ color: '#fff', fontSize: 16 }}>{(f.name === privateFolder ? '🔒 ' : '') + f.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-            <TouchableOpacity onPress={() => setDestinoModalVisible(false)} style={styles.button}>
-              <Text style={styles.buttonText}>Cancelar</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
 
        {/* Modal de nueva carpeta */}
        {newFolderModal && (
