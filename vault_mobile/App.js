@@ -40,6 +40,7 @@ const { clampScale, clampOffset, pinchDistance, nextDoubleTapScale, isZoomed } =
 const { resumenLugar, formatRangoFechas, chipsCarpetas, filtrarItemsMapa, agruparPorDia } = require('./mapCore');
 const { ZOOM_TOP_PX, alturaPanel, PANEL_BOTTOM, GAP, OVERLAY_TOP } = require('./mapLayoutCore');
 const { TILE_URL_TEMPLATE, ATRIBUCION_MAPA, MAX_ZOOM_MAPA, tileUrl, userAgentMapa } = require('./tileCore');
+const { getLocationMapHtml, esGpsValido } = require('./locationMapCore');
 const { fechaHumana, lugarHumano, carpetaHumana, destinoSubida, miniaturaSubida, progresoHumano } = require('./previewCore');
 const { iniciales, colorAvatar, etiquetaRol, agruparPersonas, pasosInvitar, chipMapaCarpeta, carpetasSelector, esTimelineUnificado } = require('./familiaCore');
 const { CLAVE_ULTIMA_COMPROBACION, CLAVE_VERSION_AVISADA, debeAvisarVersion, normalizarVersion, textoEstadoActualizacion } = require('./updatePolicy');
@@ -605,6 +606,8 @@ useEffect(() => {
   const [gpsLatInput, setGpsLatInput] = useState('');
   const [gpsLonInput, setGpsLonInput] = useState('');
   const [gpsSaving, setGpsSaving] = useState(false);
+  const [showLocationEditor, setShowLocationEditor] = useState(false);
+  const [selectedGps, setSelectedGps] = useState(null);
 const [moveIds, setMoveIds] = useState(null);
   const [moveFolders, setMoveFolders] = useState([]);
   const [moveLoading, setMoveLoading] = useState(false);
@@ -3303,7 +3306,29 @@ const etiquetaCarpetaDestino = (f) => {
                               </View>
                               <View>
                                   <Text style={styles.infoLabel}>Ubicación GPS</Text>
-                                  <Text style={styles.infoValue}>{fileInfo.gps ? `Lat: ${fileInfo.gps.lat.toFixed(6)}, Lon: ${fileInfo.gps.lon.toFixed(6)}` : 'Sin ubicación'}</Text>
+                                  <Text style={styles.infoValue}>{fileInfo.gps && esGpsValido(fileInfo.gps.lat, fileInfo.gps.lon) ? `Lat: ${fileInfo.gps.lat.toFixed(6)}, Lon: ${fileInfo.gps.lon.toFixed(6)}` : 'Sin ubicación'}</Text>
+                                  {fileInfo.gps && esGpsValido(fileInfo.gps.lat, fileInfo.gps.lon) ? (
+                                      <>
+                                          <View style={{ height: 180, borderRadius: 12, overflow: 'hidden', marginTop: 8 }}>
+                                              <WebView
+                                                  key={`${fileInfo.gps.lat},${fileInfo.gps.lon}`}
+                                                  style={{ flex: 1 }}
+                                                  source={{ html: getLocationMapHtml({ lat: fileInfo.gps.lat, lon: fileInfo.gps.lon, editable: false, tileTemplate: TILE_URL_TEMPLATE, maxZoom: MAX_ZOOM_MAPA, attribution: ATRIBUCION_MAPA }) }}
+                                                  javaScriptEnabled={true}
+                                                  originWhitelist={['*']}
+                                                  userAgent={userAgentMapa(APP_VERSION)}
+                                                  cacheEnabled={true}
+                                                  scrollEnabled={false}
+                                              />
+                                          </View>
+                                          {(role === 'admin' || previewItem?.owner === myUserId) && (
+                                              <TouchableOpacity style={[styles.button, { width: '100%', marginTop: 8 }]} onPress={() => { setSelectedGps(fileInfo.gps); setShowLocationEditor(true); }}>
+                                                  <Text style={styles.buttonText}>Editar Ubicación</Text>
+                                              </TouchableOpacity>
+                                          )}
+                                      </>
+                                  ) : (
+                                      <>
                                   <TextInput style={styles.input} placeholder="Latitud (-90 a 90)" placeholderTextColor="#64748b" keyboardType="numbers-and-punctuation" value={gpsLatInput} onChangeText={setGpsLatInput} />
                                   <TextInput style={[styles.input, {marginTop: 8}]} placeholder="Longitud (-180 a 180)" placeholderTextColor="#64748b" keyboardType="numbers-and-punctuation" value={gpsLonInput} onChangeText={setGpsLonInput} />
                                   <TouchableOpacity style={[styles.button, {width: '100%', marginTop: 8}, gpsSaving && {opacity: 0.6}]} disabled={gpsSaving} onPress={async () => {
@@ -3324,6 +3349,8 @@ const etiquetaCarpetaDestino = (f) => {
                                   }}>
                                       <Text style={styles.buttonText}>{gpsSaving ? 'Guardando…' : 'Guardar ubicación'}</Text>
                                   </TouchableOpacity>
+                                      </>
+                                  )}
                               </View>
                           </View>
                       ) : (
@@ -3332,6 +3359,56 @@ const etiquetaCarpetaDestino = (f) => {
                       
                       <TouchableOpacity style={[styles.button, {width: '100%'}]} onPress={() => setShowInfo(false)}>
                           <Text style={styles.buttonText}>Cerrar</Text>
+                      </TouchableOpacity>
+                  </View>
+              </View>
+          </Modal>
+      )}
+      {showLocationEditor && fileInfo?.gps && esGpsValido(fileInfo.gps.lat, fileInfo.gps.lon) && (
+          <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => { if (!gpsSaving) setShowLocationEditor(false); }}>
+              <View style={{ flex: 1, backgroundColor: '#002e1a', paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 8) }}>
+                  <Text style={[styles.promptTitle, { marginHorizontal: 16, marginTop: 12 }]}>Editar Ubicación</Text>
+                  <WebView
+                      style={{ flex: 1 }}
+                      source={{ html: getLocationMapHtml({ lat: fileInfo.gps.lat, lon: fileInfo.gps.lon, editable: true, tileTemplate: TILE_URL_TEMPLATE, maxZoom: MAX_ZOOM_MAPA, attribution: ATRIBUCION_MAPA }) }}
+                      javaScriptEnabled={true}
+                      originWhitelist={['*']}
+                      userAgent={userAgentMapa(APP_VERSION)}
+                      cacheEnabled={true}
+                      onMessage={(event) => {
+                          try {
+                              const data = JSON.parse(event.nativeEvent.data);
+                              if (data?.type === 'location-selected' && esGpsValido(data.lat, data.lon)) {
+                                  setSelectedGps({ lat: data.lat, lon: data.lon });
+                              }
+                          } catch (e) {}
+                      }}
+                  />
+                  <Text style={[styles.infoValue, { marginHorizontal: 16, marginTop: 12 }]}>
+                      {selectedGps && esGpsValido(selectedGps.lat, selectedGps.lon) ? `Lat: ${selectedGps.lat.toFixed(6)}, Lon: ${selectedGps.lon.toFixed(6)}` : 'Toca el mapa para elegir la ubicación'}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 12, marginHorizontal: 16, marginTop: 12 }}>
+                      <TouchableOpacity style={[styles.button, { flex: 1 }, gpsSaving && { opacity: 0.6 }]} disabled={gpsSaving} onPress={() => setShowLocationEditor(false)}>
+                          <Text style={styles.buttonText}>Cancelar</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={[styles.button, { flex: 1 }, gpsSaving && { opacity: 0.6 }]} disabled={gpsSaving} onPress={async () => {
+                          const lat = selectedGps?.lat;
+                          const lon = selectedGps?.lon;
+                          if (!esGpsValido(lat, lon)) { Alert.alert('Ubicación no válida', 'Toca el mapa para elegir la ubicación.'); return; }
+                          setGpsSaving(true);
+                          try {
+                              await api.updateItemGps(previewItem.id, lat, lon);
+                              const gps = { lat, lon };
+                              setFileInfo(prev => ({ ...prev, gps }));
+                              setItems(prev => prev.map(i => i.id === previewItem.id ? { ...i, gps } : i));
+                              setPreviewItem(prev => prev && prev.id === previewItem.id ? { ...prev, gps } : prev);
+                              setShowLocationEditor(false);
+                              Alert.alert('Ubicación guardada', 'Se verá en el mapa.');
+                          } catch (e) {
+                              Alert.alert('No se pudo guardar', e?.response?.status === 403 ? 'Solo puedes editar tus imágenes o siendo administrador.' : 'Comprueba la conexión e inténtalo de nuevo.');
+                          } finally { setGpsSaving(false); }
+                      }}>
+                          <Text style={styles.buttonText}>{gpsSaving ? 'Guardando…' : 'Guardar ubicación'}</Text>
                       </TouchableOpacity>
                   </View>
               </View>
