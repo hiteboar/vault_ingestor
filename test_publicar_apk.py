@@ -105,6 +105,34 @@ class TestPublicarApk(unittest.TestCase):
         res = publicar_apk.fase_publicar(self.tmp, '1.4.6', apk, self.tmp, 999, False, True)
         self.assertFalse(res['publicado'])
 
+    def test_build_local(self):
+        destino = self.tmp / 'vault-mobile-v1.4.6.apk'
+        cmd_local = publicar_apk.comando_build(destino, local=True)
+        self.assertIn('--local', cmd_local)
+        self.assertEqual(cmd_local[cmd_local.index('--output') + 1], str(destino))
+        self.assertIn('preview', cmd_local)
+        cmd_cloud = publicar_apk.comando_build(destino, local=False)
+        self.assertNotIn('--local', cmd_cloud)
+        # dry-run local no ejecuta nada y devuelve el destino
+        res = publicar_apk.fase_build(self.tmp, '1.4.6', self.tmp, True, local=True)
+        self.assertEqual(res, destino)
+        code = publicar_apk.main(['--fase', 'build', '--version', '1.4.6',
+                                  '--local', '--dry-run',
+                                  '--tmp-dir', str(self.tmp),
+                                  '--repo-dir', str(self.tmp)])
+        self.assertEqual(code, 0)
+
+    def test_retencion_releases(self):
+        def rel(tag):
+            return {"id": tag, "tag_name": tag,
+                    "assets": [{"name": f"vault-mobile-{tag}.apk"}]}
+        releases = [rel("v1.4.3"), rel("v1.4.6"), rel("v1.4.5"),
+                    rel("v1.4.4"), {"id": 9, "tag_name": "v9.9.9",
+                                     "assets": [{"name": "notas.txt"}]}]
+        eliminar = publicar_apk.releases_a_eliminar(releases, conservar=2)
+        self.assertEqual([r["tag_name"] for r in eliminar],
+                         ["v1.4.4", "v1.4.3"])
+
     def test_main(self):
         code_dry = publicar_apk.main(['--fase', 'limpiar', '--dry-run', '--tmp-dir', str(self.tmp)])
         self.assertEqual(code_dry, 0)
