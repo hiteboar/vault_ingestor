@@ -7,6 +7,9 @@ Fases disponibles (--fase):
   verificar  Ejecuta scripts/verify_release.py sobre la APK y la versión previa.
   publicar   Prepara PR y release en GitHub y verifica el asset redescargado.
   limpiar    Borra APKs temporales sobrantes manteniendo las N más recientes.
+  retencion  Conserva las 2 releases APK más recientes (última estable
+             y anterior) y elimina las releases anteriores de GitHub
+             (sin borrar los tags).
   todo       Ejecuta bump, build, verificar, publicar y limpiar en secuencia.
 
 Controles obligatorios:
@@ -15,7 +18,9 @@ Controles obligatorios:
   Condición 3  Aprobación manual del PR antes de fusionar en main.
 
 Ejemplo:
-  python3 scripts/publicar_apk.py --fase todo --version 1.5.0 --dry-run
+  python3 scripts/publicar_apk.py --fase todo --version 1.5.0 --local --dry-run
+  # --local: eas build --local en mcserver (sin cuota EAS cloud); ver
+  # docs/compilacion-local-apk.md. Es la vía por defecto desde 1.4.6.
   python3 scripts/publicar_apk.py --fase publicar --version 1.5.0 --confirmar
 """
 from __future__ import annotations
@@ -311,12 +316,44 @@ def _entorno() -> dict:
         for p in (home / "node94" / "bin", home / ".local" / "bin")
         if p.is_dir()
     ]
+    # Herramientas locales de mcserver (instaladas en home, sin sudo):
+    # JDK 17 en ~/android-tools/jdk17 y Android SDK en ~/android-sdk.
+    java_home = home / "android-tools" / "jdk17"
+    if "JAVA_HOME" not in env and (java_home / "bin" / "java").is_file():
+        env["JAVA_HOME"] = str(java_home)
+    android_home = home / "android-sdk"
+    if "ANDROID_HOME" not in env and android_home.is_dir():
+        env["ANDROID_HOME"] = str(android_home)
+        env.setdefault("ANDROID_SDK_ROOT", str(android_home))
+    for extra in (
+        Path(env["JAVA_HOME"]) / "bin" if env.get("JAVA_HOME") else None,
+        Path(env["ANDROID_HOME"]) / "cmdline-tools" / "latest" / "bin"
+        if env.get("ANDROID_HOME") else None,
+        Path(env["ANDROID_HOME"]) / "platform-tools"
+        if env.get("ANDROID_HOME") else None,
+    ):
+        if extra is not None and extra.is_dir():
+            rutas.append(str(extra))
     if rutas:
         actuales = [r for r in env.get("PATH", "").split(os.pathsep) if r]
         nuevas = [r for r in rutas if r not in actuales]
         if nuevas:
             env["PATH"] = os.pathsep.join(nuevas + actuales)
     return env
+
+
+def comando_build(destino, local=False):
+    """Comando EAS: local en mcserver (defecto) o cloud (reserva)."""
+    if local:
+        return [
+            "eas", "build", "--local", "-p", "android",
+            "--profile", "preview", "--non-interactive",
+            "--output", str(destino),
+        ]
+    return [
+        "eas", "build", "-p", "android", "-e", "preview",
+        "--non-interactive", "--json",
+    ]
 
 
 def _buscar_url_apk(obj):
@@ -339,23 +376,29 @@ def _buscar_url_apk(obj):
     return None
 
 
-def fase_build(repo, version, tmp_dir, dry_run) -> Path:
+def fase_build(repo, version, tmp_dir, dry_run, local=False) -> Path:
     repo = Path(repo)
     tmp_dir = Path(tmp_dir)
     destino = tmp_dir / f"vault-mobile-v{version}.apk"
-    cmd = [
-        "eas", "build", "-p", "android", "-e", "preview",
-        "--non-interactive", "--json",
-    ]
+    cmd = comando_build(destino, local=local)
     if dry_run:
         print(f"[dry-run] (cd {repo / 'vault_mobile'}) {' '.join(cmd)} -> {destino}")
         return destino
+    env = _entorno()
+    if local and not (
+        env.get("JAVA_HOME") and env.get("ANDROID_HOME")
+    ):
+        raise ErrorPublicacion(
+            "Build local: falta JDK 17 (~/android-tools/jdk17) o Android "
+            "SDK (~/android-sdk); ver docs/compilacion-local-apk.md"
+        )
+    tmp_dir.mkdir(parents=True, exist_ok=True)
     try:
         res = subprocess.run(
             cmd,
             cwd=str(repo / "vault_mobile"),
-            env=_entorno(),
-            capture_output=True,
+            env=env,
+            capture_output=not local,
             text=True,
         )
     except OSError as exc:
@@ -364,6 +407,12 @@ def fase_build(repo, version, tmp_dir, dry_run) -> Path:
         lineas = [l for l in (res.stderr or res.stdout or "").splitlines() if l.strip()]
         cola = "\n".join(lineas[-10:])
         raise ErrorPublicacion(f"eas build falló (rc={res.returncode}):\n{cola}")
+    if local:
+        if not destino.is_file() or destino.stat().st_size == 0:
+            raise ErrorPublicacion(
+                f"eas build --local no generó la APK esperada: {destino}"
+            )
+        return destino
     try:
         datos = json.loads(res.stdout)
     except json.JSONDecodeError as exc:
@@ -638,6 +687,61 @@ def fase_publicar(
     }
 
 
+def releases_a_eliminar(releases, conservar=2):
+    """Releases APK a eliminar: todas salvo las `conservar` más recientes.
+
+    Orden por versión semver del tag (vX.Y.Z), no por fecha. Solo se
+    consideran releases con asset vault-mobile-*.apk.
+    """
+    candidatas = []
+    for rel in releases or []:
+        if not isinstance(rel, dict):
+            continue
+        tag = str(rel.get("tag_name") or "")
+        m = re.match(r"^v(\d+\.\d+\.\d+)$", tag)
+        if not m:
+            continue
+        if not any(
+            str(a.get("name", "")).startswith("vault-mobile-")
+            and str(a.get("name", "")).endswith(".apk")
+            for a in (rel.get("assets") or [])
+            if isinstance(a, dict)
+        ):
+            continue
+        candidatas.append((tuple(int(x) for x in m.group(1).split(".")), rel))
+    candidatas.sort(key=lambda par: par[0], reverse=True)
+    return [rel for _v, rel in candidatas[max(conservar, 0):]]
+
+
+def fase_retencion(confirmar, dry_run, conservar=2):
+    """Elimina releases APK antiguas conservando las `conservar` últimas.
+
+    Borra solo la release (y su asset) vía API; el tag git se conserva.
+    Sin --confirmar o con --dry-run solo lista lo que se eliminaría.
+    """
+    token = os.environ.get("GITHUB_TOKEN")
+    if not token:
+        if dry_run:
+            return {"eliminadas": [], "a_eliminar": [], "conservar": conservar}
+        raise ErrorPublicacion("Falta la variable de entorno GITHUB_TOKEN")
+    releases = _github_api(
+        "GET", f"/repos/{REPO_GITHUB}/releases?per_page=100", token
+    )
+    eliminar = releases_a_eliminar(releases, conservar=conservar)
+    tags = [rel.get("tag_name") for rel in eliminar]
+    if dry_run or not confirmar:
+        print(f"[simulación] Retención: se eliminarían {tags} "
+              f"(conservando las {conservar} más recientes, tags intactos)")
+        return {"eliminadas": [], "a_eliminar": tags, "conservar": conservar}
+    eliminadas = []
+    for rel in eliminar:
+        _github_api(
+            "DELETE", f"/repos/{REPO_GITHUB}/releases/{rel['id']}", token
+        )
+        eliminadas.append(rel.get("tag_name"))
+    return {"eliminadas": eliminadas, "a_eliminar": tags, "conservar": conservar}
+
+
 def fase_limpiar(tmp_dir, mantener, dry_run) -> list:
     """Borra APKs temporales sobrantes (unlink) y directorios temporales de build (shutil.rmtree)."""
     objetivos = apk_a_borrar(tmp_dir, mantener)
@@ -658,11 +762,16 @@ def main(argv=None) -> int:
     parser.add_argument("--version", help="Versión semver X.Y.Z")
     parser.add_argument(
         "--fase",
-        choices=("bump", "build", "verificar", "publicar", "limpiar", "todo"),
+        choices=("bump", "build", "verificar", "publicar", "limpiar", "retencion", "todo"),
         default="todo",
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--confirmar", action="store_true")
+    parser.add_argument(
+        "--local", action="store_true",
+        help="Compilar en mcserver con eas build --local (sin cuota "
+             "EAS cloud; firma remota EAS). Vía por defecto.",
+    )
     parser.add_argument("--repo-dir", default=".")
     parser.add_argument("--apk")
     parser.add_argument("--prev-apk")
@@ -674,7 +783,7 @@ def main(argv=None) -> int:
 
     try:
         version = None
-        if args.fase != "limpiar":
+        if args.fase not in ("limpiar", "retencion"):
             if not args.version:
                 raise ErrorPublicacion("--version es obligatorio salvo en fase limpiar")
             version = validar_version(args.version)
@@ -689,7 +798,7 @@ def main(argv=None) -> int:
         if args.fase == "bump":
             resumen["bump"] = bump_archivos(repo, version, args.dry_run)
         elif args.fase == "build":
-            resumen["build"] = str(fase_build(repo, version, tmp_dir, args.dry_run))
+            resumen["build"] = str(fase_build(repo, version, tmp_dir, args.dry_run, local=args.local))
         elif args.fase == "verificar":
             resumen["verificar"] = fase_verificar(
                 repo, version, apk, args.prev_apk, tmp_dir,
@@ -699,11 +808,15 @@ def main(argv=None) -> int:
             resumen["publicar"] = fase_publicar(
                 repo, version, apk, tmp_dir, args.tarea_id, args.confirmar, args.dry_run
             )
+        elif args.fase == "retencion":
+            resumen["retencion"] = fase_retencion(
+                args.confirmar, args.dry_run
+            )
         elif args.fase == "limpiar":
             resumen["limpiar"] = fase_limpiar(tmp_dir, args.mantener_apk, args.dry_run)
         elif args.fase == "todo":
             resumen["bump"] = bump_archivos(repo, version, args.dry_run)
-            apk = fase_build(repo, version, tmp_dir, args.dry_run)
+            apk = fase_build(repo, version, tmp_dir, args.dry_run, local=args.local)
             resumen["build"] = str(apk)
             if args.dry_run and not apk.is_file():
                 verif = "dry-run"
@@ -716,6 +829,9 @@ def main(argv=None) -> int:
             resumen["publicar"] = fase_publicar(
                 repo, version, apk, tmp_dir, args.tarea_id,
                 args.confirmar, args.dry_run, verificacion=verif,
+            )
+            resumen["retencion"] = fase_retencion(
+                args.confirmar, args.dry_run
             )
             resumen["limpiar"] = fase_limpiar(tmp_dir, args.mantener_apk, args.dry_run)
 
