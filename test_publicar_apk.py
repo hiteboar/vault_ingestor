@@ -139,5 +139,158 @@ class TestPublicarApk(unittest.TestCase):
         code_err = publicar_apk.main([])
         self.assertEqual(code_err, 1)
 
+import socket
+import subprocess
+from unittest import mock
+
+
+class TestPublicarApkDnsYBuild(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_dns_ok_sin_sleep(self):
+        with (
+            mock.patch("publicar_apk.socket.getaddrinfo", return_value=[]) as m_dns,
+            mock.patch("publicar_apk.time.sleep") as m_sleep,
+        ):
+            publicar_apk.verificar_dns_hosts()
+
+        self.assertEqual(
+            m_dns.call_args_list,
+            [mock.call(h, 443) for h in publicar_apk.HOSTS_DNS_BUILD],
+        )
+        m_sleep.assert_not_called()
+
+    def test_dns_falla_una_vez_y_resuelve(self):
+        llamadas_por_host = {}
+
+        def fake_getaddrinfo(host, port):
+            llamadas_por_host[host] = llamadas_por_host.get(host, 0) + 1
+            if host == publicar_apk.HOSTS_DNS_BUILD[0] and llamadas_por_host[host] == 1:
+                raise socket.gaierror(-3, "Temporary failure in name resolution")
+            return []
+
+        with (
+            mock.patch("publicar_apk.socket.getaddrinfo", side_effect=fake_getaddrinfo),
+            mock.patch("publicar_apk.time.sleep") as m_sleep,
+        ):
+            publicar_apk.verificar_dns_hosts()
+
+        self.assertEqual(llamadas_por_host[publicar_apk.HOSTS_DNS_BUILD[0]], 2)
+        for host in publicar_apk.HOSTS_DNS_BUILD[1:]:
+            self.assertEqual(llamadas_por_host[host], 1)
+        m_sleep.assert_called_once_with(2)
+
+    def test_dns_siempre_falla_error_con_hosts_y_sleeps_acotados(self):
+        with (
+            mock.patch(
+                "publicar_apk.socket.getaddrinfo",
+                side_effect=socket.gaierror(-3, "Temporary failure in name resolution"),
+            ),
+            mock.patch("publicar_apk.time.sleep") as m_sleep,
+        ):
+            with self.assertRaises(publicar_apk.ErrorPublicacion) as ctx:
+                publicar_apk.verificar_dns_hosts(
+                    intentos=3, backoff_base_s=2, backoff_max_s=10
+                )
+
+        msg = str(ctx.exception)
+        for host in publicar_apk.HOSTS_DNS_BUILD:
+            self.assertIn(host, msg)
+        esperas = [c.args[0] for c in m_sleep.call_args_list]
+        self.assertEqual(esperas, [2, 4])
+        self.assertTrue(all(e <= 10 for e in esperas))
+
+    def test_build_dry_run_no_llama_dns_sleep_ni_subprocess(self):
+        with (
+            mock.patch("publicar_apk.socket.getaddrinfo") as m_dns,
+            mock.patch("publicar_apk.time.sleep") as m_sleep,
+            mock.patch("publicar_apk.subprocess.run") as m_run,
+        ):
+            destino = publicar_apk.fase_build(self.tmp, "1.5.0", self.tmp, dry_run=True)
+
+        self.assertEqual(destino, self.tmp / "vault-mobile-v1.5.0.apk")
+        m_dns.assert_not_called()
+        m_sleep.assert_not_called()
+        m_run.assert_not_called()
+
+    def test_build_eai_again_luego_ok_reintenta_una_vez(self):
+        apk_url = "https://expo.dev/artifacts/vault-mobile.apk"
+        res_fallo = subprocess.CompletedProcess(
+            args=["eas"],
+            returncode=1,
+            stdout="",
+            stderr="FetchError: request failed, reason: getaddrinfo EAI_AGAIN api.expo.dev",
+        )
+        res_ok = subprocess.CompletedProcess(
+            args=["eas"],
+            returncode=0,
+            stdout=json.dumps([{"artifacts": {"buildUrl": apk_url}}]),
+            stderr="",
+        )
+
+        with (
+            mock.patch("publicar_apk.socket.getaddrinfo", return_value=[]),
+            mock.patch("publicar_apk.time.sleep") as m_sleep,
+            mock.patch(
+                "publicar_apk.subprocess.run", side_effect=[res_fallo, res_ok]
+            ) as m_run,
+            mock.patch("publicar_apk.descargar") as m_descargar,
+        ):
+            destino = publicar_apk.fase_build(self.tmp, "1.5.0", self.tmp, dry_run=False)
+
+        self.assertEqual(destino, self.tmp / "vault-mobile-v1.5.0.apk")
+        self.assertEqual(m_run.call_count, 2)
+        m_sleep.assert_called_once_with(15)
+        m_descargar.assert_called_once_with(apk_url, destino)
+
+    def test_build_dns_siempre_agota_tres_intentos(self):
+        res_fallo = subprocess.CompletedProcess(
+            args=["eas"],
+            returncode=1,
+            stdout="",
+            stderr="Error: Temporary failure in name resolution",
+        )
+
+        with (
+            mock.patch("publicar_apk.socket.getaddrinfo", return_value=[]),
+            mock.patch("publicar_apk.time.sleep") as m_sleep,
+            mock.patch("publicar_apk.subprocess.run", return_value=res_fallo) as m_run,
+        ):
+            with self.assertRaises(publicar_apk.ErrorPublicacion) as ctx:
+                publicar_apk.fase_build(self.tmp, "1.5.0", self.tmp, dry_run=False)
+
+        msg = str(ctx.exception)
+        self.assertIn("3/3", msg)
+        self.assertIn("Temporary failure in name resolution", msg)
+        self.assertEqual(m_run.call_count, 3)
+        self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [15, 30])
+
+    def test_build_error_compilacion_no_transitorio_una_llamada_sin_sleep(self):
+        res_fallo = subprocess.CompletedProcess(
+            args=["eas"],
+            returncode=1,
+            stdout="",
+            stderr="SyntaxError: Unexpected token in vault_mobile/App.js:42",
+        )
+
+        with (
+            mock.patch("publicar_apk.socket.getaddrinfo", return_value=[]),
+            mock.patch("publicar_apk.time.sleep") as m_sleep,
+            mock.patch("publicar_apk.subprocess.run", return_value=res_fallo) as m_run,
+        ):
+            with self.assertRaises(publicar_apk.ErrorPublicacion) as ctx:
+                publicar_apk.fase_build(self.tmp, "1.5.0", self.tmp, dry_run=False)
+
+        msg = str(ctx.exception)
+        self.assertIn("1/3", msg)
+        self.assertIn("SyntaxError", msg)
+        self.assertEqual(m_run.call_count, 1)
+        m_sleep.assert_not_called()
+
 if __name__ == '__main__':
     unittest.main()

@@ -31,8 +31,10 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -43,6 +45,34 @@ _RE_VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")
 _RE_APP_VERSION = re.compile(r"(APP_VERSION\s*=\s*['\"])([^'\"]+)(['\"])")
 _PATRONES_APK_TMP = ("vault-mobile-v*.apk", "asset-descargado*.apk")
 _TAMANO_BLOQUE = 65536
+
+
+HOSTS_DNS_BUILD = (
+    "repo.maven.apache.org",
+    "dl.google.com",
+    "api.expo.dev",
+)
+
+_PATRONES_ERROR_RED_TRANSITORIO = (
+    "eai_again",
+    "temporary failure in name resolution",
+    "getaddrinfo",
+    "unknownhostexception",
+    "name or service not known",
+    "enotfound",
+    "etimedout",
+    "econnreset",
+    "econnrefused",
+    "ehostunreach",
+    "sockettimeoutexception",
+    "network is unreachable",
+    "could not resolve host",
+    "read timed out",
+)
+
+_BUILD_MAX_INTENTOS = 3
+_BUILD_BACKOFF_BASE_S = 15
+_BUILD_BACKOFF_MAX_S = 60
 
 
 class ErrorPublicacion(Exception):
@@ -376,6 +406,54 @@ def _buscar_url_apk(obj):
     return None
 
 
+def verificar_dns_hosts(
+    hosts: tuple[str, ...] | list[str] = HOSTS_DNS_BUILD,
+    intentos: int = 3,
+    backoff_base_s: float = 2,
+    backoff_max_s: float = 10,
+) -> None:
+    """Verifica la resolución DNS de los hosts de build reintentando solo los fallidos."""
+    pendientes = list(hosts)
+    if not pendientes:
+        return
+    total_intentos = max(1, int(intentos))
+    errores: dict[str, str] = {}
+
+    for intento in range(1, total_intentos + 1):
+        fallidos: list[str] = []
+        for host in pendientes:
+            try:
+                socket.getaddrinfo(host, 443)
+            except OSError as exc:
+                fallidos.append(host)
+                errores[host] = str(exc)
+        if not fallidos:
+            return
+        pendientes = fallidos
+        if intento < total_intentos:
+            espera = min(backoff_max_s, backoff_base_s * (2 ** (intento - 1)))
+            print(
+                f"[dns] Intento {intento}/{total_intentos} fallido para "
+                f"{', '.join(fallidos)}; reintentando en {espera}s...",
+                file=sys.stderr,
+            )
+            time.sleep(espera)
+
+    detalle = "; ".join(f"{h}: {errores[h]}" for h in pendientes)
+    raise ErrorPublicacion(
+        f"Resolución DNS fallida tras {total_intentos} intentos para hosts "
+        f"({', '.join(pendientes)}): {detalle}"
+    )
+
+
+def es_error_red_transitorio(salida: str | None) -> bool:
+    """Devuelve True si la salida contiene indicios de un fallo transitorio de red/DNS."""
+    if not salida:
+        return False
+    texto = str(salida).lower()
+    return any(patron in texto for patron in _PATRONES_ERROR_RED_TRANSITORIO)
+
+
 def fase_build(repo, version, tmp_dir, dry_run, local=False) -> Path:
     repo = Path(repo)
     tmp_dir = Path(tmp_dir)
@@ -393,20 +471,49 @@ def fase_build(repo, version, tmp_dir, dry_run, local=False) -> Path:
             "SDK (~/android-sdk); ver docs/compilacion-local-apk.md"
         )
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        res = subprocess.run(
-            cmd,
-            cwd=str(repo / "vault_mobile"),
-            env=env,
-            capture_output=not local,
-            text=True,
-        )
-    except OSError as exc:
-        raise ErrorPublicacion(f"No se pudo ejecutar eas build: {exc}") from None
-    if res.returncode != 0:
-        lineas = [l for l in (res.stderr or res.stdout or "").splitlines() if l.strip()]
+
+    verificar_dns_hosts()
+
+    max_intentos = _BUILD_MAX_INTENTOS
+    res = None
+    for intento in range(1, max_intentos + 1):
+        try:
+            res = subprocess.run(
+                cmd,
+                cwd=str(repo / "vault_mobile"),
+                env=env,
+                capture_output=not local,
+                text=True,
+            )
+        except OSError as exc:
+            raise ErrorPublicacion(f"No se pudo ejecutar eas build: {exc}") from None
+
+        if res.returncode == 0:
+            break
+
+        salida_completa = "\n".join(p for p in (res.stderr or "", res.stdout or "") if p)
+        lineas = [l for l in salida_completa.splitlines() if l.strip()]
         cola = "\n".join(lineas[-10:])
-        raise ErrorPublicacion(f"eas build falló (rc={res.returncode}):\n{cola}")
+
+        if es_error_red_transitorio(salida_completa) and intento < max_intentos:
+            espera = min(
+                _BUILD_BACKOFF_MAX_S,
+                _BUILD_BACKOFF_BASE_S * (2 ** (intento - 1)),
+            )
+            print(
+                f"[build] Error de red transitorio en eas build "
+                f"(intento {intento}/{max_intentos}, rc={res.returncode}); "
+                f"reintentando en {espera}s...",
+                file=sys.stderr,
+            )
+            time.sleep(espera)
+            continue
+
+        raise ErrorPublicacion(
+            f"eas build falló tras {intento}/{max_intentos} intentos "
+            f"(rc={res.returncode}):\n{cola}"
+        )
+
     if local:
         if not destino.is_file() or destino.stat().st_size == 0:
             raise ErrorPublicacion(
