@@ -2118,7 +2118,7 @@ const etiquetaCarpetaDestino = (f) => {
                                       }
                                   }}
                                   customWidth={rowItemWidth}
-                                  showContextTag={!compressedMode && item.context !== 'root'}
+                                  showContextTag={!compressedMode && typeof item.context === 'string' && item.context !== 'root' && item.context !== privateFolder && !item.context.startsWith('privado_')}
                                   selectionMode={selectionMode}
                                   isSelected={isSelected}
                               />
