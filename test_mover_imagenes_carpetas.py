@@ -87,7 +87,7 @@ def test_mover_multiple_y_admin(auth_env):
 
     r = mover(client, ta, [id_propia, id_bea], "familia")
     assert r.status_code == 403, r.text
-    assert contextos(client, adm_h)[id_propia]["context"] == pa
+    assert contextos(client, ta)[id_propia]["context"] == pa  # 149 admin no ve privada
 
     id2 = subir(client, ta, pa, b"ana-multi2", "multi2.jpg")
     r = mover(client, ta, [id_propia, id2], "familia")
