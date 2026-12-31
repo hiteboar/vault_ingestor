@@ -3036,6 +3036,51 @@ const etiquetaCarpetaDestino = (f) => {
              </TouchableOpacity>
           </View>
 
+          <View style={styles.statCard}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+              <MaterialCommunityIcons name="cloud-upload-outline" size={20} color="#fff" style={{ marginRight: 8 }} />
+              <Text style={styles.statLabel}>Subidas</Text>
+            </View>
+            <Text style={styles.statSub}>
+              Si una subida se queda atascada en 0%, reinicia la cola. No cierra tu sesión ni borra fotos ya subidas.
+            </Text>
+            {queueEntries.length > 0 && (
+              <Text style={styles.statSub}>
+                {queueEntries.length} subida(s) en cola
+              </Text>
+            )}
+            <TouchableOpacity
+              style={[styles.button, { backgroundColor: '#ef4444', marginTop: 10 }]}
+              accessibilityLabel="Reiniciar cola de subidas"
+              onPress={() =>
+                Alert.alert(
+                  'Reiniciar cola de subidas',
+                  '¿Seguro? Se cancelarán las subidas pendientes y se descartará su copia encolada; podrás volver a subir las fotos.',
+                  [
+                    { text: 'No', style: 'cancel' },
+                    {
+                      text: 'Sí, reiniciar',
+                      style: 'destructive',
+                      onPress: async () => {
+                        try {
+                          const r = await uploadQueue.resetUploadQueue();
+                          Alert.alert(
+                            'Cola reiniciada',
+                            `Subidas canceladas: ${r.canceladas}. Ya puedes volver a subir fotos.`
+                          );
+                        } catch (e) {
+                          Alert.alert('No se pudo reiniciar', e.message || 'Inténtalo de nuevo.');
+                        }
+                      },
+                    },
+                  ]
+                )
+              }
+            >
+              <Text style={styles.buttonText}>Reiniciar cola de subidas</Text>
+            </TouchableOpacity>
+          </View>
+
           {role === 'admin' && (
             <View style={styles.statCard}>
               <Text style={styles.statLabel}>Familia</Text>
