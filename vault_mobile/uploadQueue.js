@@ -390,9 +390,9 @@ export const forceClearQueue = async () => {
   if (cancelFn) {
     Promise.resolve().then(() => cancelFn()).catch(() => {});
   }
-  for (const item of removed) {
-    if (item && item.localUri) {
-      FileSystem.deleteAsync(item.localUri, { idempotent: true }).catch(() => {});
+  for (const entry of removed) {
+    if (entry && entry.localUri) {
+      FileSystem.deleteAsync(entry.localUri, { idempotent: true }).catch(() => {});
     }
   }
   return removed.length;
