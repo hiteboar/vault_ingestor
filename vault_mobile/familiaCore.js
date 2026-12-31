@@ -326,7 +326,7 @@ function carpetasSelector(items, privateFolder, role) {
         carpetas.add('root');
         if (typeof privateFolder === 'string' && privateFolder.trim() !== '') carpetas.add(privateFolder);
         if (Array.isArray(items)) for (const item of items) {
-            if (item && typeof item.context === 'string' && item.context.trim() !== '') carpetas.add(item.context);
+            if (item && typeof item.context === 'string' && item.context.trim() !== '' && (!item.context.trim().startsWith('privado_') || item.context.trim() === privateFolder)) carpetas.add(item.context.trim());
         }
     } else {
         if (typeof privateFolder === 'string' && privateFolder.trim() !== '') carpetas.add(privateFolder);

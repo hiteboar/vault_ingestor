@@ -29,7 +29,7 @@ class TestVaultIngestorMobile(unittest.TestCase):
 
         # adm contiene root / privado_y
         self.assertIn("root", data["adm"])
-        self.assertIn("privado_y", data["adm"])
+        self.assertNotIn("privado_y", data["adm"])  # 149
 
         # uni true, uniAdm false
         self.assertTrue(data["uni"])
