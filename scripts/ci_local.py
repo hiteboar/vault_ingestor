@@ -15,12 +15,170 @@ Uso y flujo del equipo:
 """
 
 import argparse
+import hashlib
+import json
+import platform
+from datetime import datetime, timedelta, timezone
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+
+
+CACHE_TTL_HORAS = 24
+
+
+def hash_archivo(ruta):
+    try:
+        h = hashlib.sha256()
+        with open(ruta, "rb") as f:
+            for bloque in iter(lambda: f.read(65536), b""):
+                h.update(bloque)
+        return h.hexdigest()
+    except Exception:
+        return None
+
+
+def clave_cache(arbol, comando, dependencias, runtime):
+    payload = {
+        "arbol": arbol,
+        "comando": comando,
+        "dependencias": dependencias,
+        "runtime": runtime,
+    }
+    serializado = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(serializado.encode("utf-8")).hexdigest()
+
+
+def leer_cache(dir_cache, clave, ahora=None):
+    try:
+        ruta = os.path.join(dir_cache, f"{clave}.json")
+        with open(ruta, "r", encoding="utf-8") as f:
+            datos = json.load(f)
+        if not isinstance(datos, dict):
+            return None
+        if datos.get("resultado") != "VERDE":
+            return None
+        if datos.get("clave") != clave:
+            return None
+        ts_raw = datos.get("timestamp")
+        if not isinstance(ts_raw, str) or not ts_raw:
+            return None
+        ts_norm = ts_raw[:-1] + "+00:00" if ts_raw.endswith("Z") else ts_raw
+        ts = datetime.fromisoformat(ts_norm)
+        if ts.tzinfo is None or ts.utcoffset() is None:
+            return None
+        if ahora is None:
+            ahora_dt = datetime.now(timezone.utc)
+        elif isinstance(ahora, datetime):
+            if ahora.tzinfo is None or ahora.utcoffset() is None:
+                return None
+            ahora_dt = ahora
+        elif isinstance(ahora, str):
+            ahora_norm = ahora[:-1] + "+00:00" if ahora.endswith("Z") else ahora
+            ahora_dt = datetime.fromisoformat(ahora_norm)
+            if ahora_dt.tzinfo is None or ahora_dt.utcoffset() is None:
+                return None
+        else:
+            return None
+        edad = ahora_dt - ts
+        if edad < timedelta(0) or edad > timedelta(hours=CACHE_TTL_HORAS):
+            return None
+        return datos
+    except Exception:
+        return None
+
+
+def guardar_cache(dir_cache, clave, datos):
+    ruta_tmp = None
+    try:
+        os.makedirs(dir_cache, exist_ok=True)
+        ruta_destino = os.path.join(dir_cache, f"{clave}.json")
+        ruta_tmp = os.path.join(
+            dir_cache, f".{clave}.{os.getpid()}.{time.time_ns()}.tmp"
+        )
+        with open(ruta_tmp, "w", encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False, sort_keys=True, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(ruta_tmp, ruta_destino)
+        return True
+    except Exception:
+        if ruta_tmp:
+            try:
+                if os.path.exists(ruta_tmp):
+                    os.remove(ruta_tmp)
+            except Exception:
+                pass
+        return False
+
+
+def registrar_evento_cache(dir_cache, evento):
+    try:
+        os.makedirs(dir_cache, exist_ok=True)
+        registro = dict(evento) if isinstance(evento, dict) else {"evento": evento}
+        registro["ts"] = datetime.now(timezone.utc).isoformat()
+        ruta = os.path.join(dir_cache, "eventos.jsonl")
+        linea = json.dumps(registro, ensure_ascii=False, sort_keys=True)
+        with open(ruta, "a", encoding="utf-8") as f:
+            f.write(linea + "\n")
+    except Exception:
+        pass
+
+
+def _salida(cmd):
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            return ""
+        return ((proc.stdout or "") + (proc.stderr or "")).strip()
+    except Exception:
+        return ""
+
+
+def datos_cache_ci(dir_temp, python_bin):
+    try:
+        arbol = _salida(["git", "-C", dir_temp, "rev-parse", "HEAD^{tree}"])
+        commit = _salida(["git", "-C", dir_temp, "rev-parse", "HEAD"])
+        if not arbol or not commit:
+            return None
+        comando = ["python", "-m", "pytest", "-q"]
+        dependencias = {
+            "requirements.txt": hash_archivo(os.path.join(dir_temp, "requirements.txt")),
+            "vault_mobile/package.json": hash_archivo(
+                os.path.join(dir_temp, "vault_mobile", "package.json")
+            ),
+            "vault_mobile/package-lock.json": hash_archivo(
+                os.path.join(dir_temp, "vault_mobile", "package-lock.json")
+            ),
+        }
+        pytest_raw = _salida([python_bin, "-m", "pytest", "--version"])
+        pytest_ver = pytest_raw.splitlines()[0].strip() if pytest_raw else ""
+        pip_freeze = _salida([python_bin, "-m", "pip", "freeze"])
+        runtime = {
+            "platform": platform.platform(),
+            "python": _salida([python_bin, "--version"]),
+            "pytest": pytest_ver,
+            "pip_freeze_sha256": hashlib.sha256(pip_freeze.encode("utf-8")).hexdigest(),
+        }
+        clave = clave_cache(arbol, comando, dependencias, runtime)
+        return {
+            "arbol": arbol,
+            "commit": commit,
+            "clave": clave,
+            "comando": comando,
+            "dependencias": dependencias,
+            "runtime": runtime,
+        }
+    except Exception:
+        return None
 
 
 def filtrar_requirements(texto: str) -> str:
@@ -73,6 +231,8 @@ def main():
         help="Timeout en segundos para pytest (defecto 900)",
     )
 
+    parser.add_argument("--sin-cache", action="store_true", help="No reutilizar ni guardar caché CI")
+    parser.add_argument("--cache-dir", default="~/.cache/vault_ingestor/ci_local", help="Directorio de caché CI")
     args = parser.parse_args()
 
     identificador = f"rama {args.rama}" if args.rama else f"PR #{args.pr}"
@@ -202,6 +362,71 @@ def main():
                 )
 
         exito_prep = True
+        datos = None
+        inicio_pytest = None
+        cache_dir = os.path.expanduser(args.cache_dir)
+        try:
+            if args.sin_cache:
+                registrar_evento_cache(
+                    cache_dir,
+                    {
+                        "tipo": "sin_cache",
+                        "identificador": identificador,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+            else:
+                datos = datos_cache_ci(dir_temp, python_bin)
+                if datos:
+                    cached = leer_cache(cache_dir, datos["clave"])
+                    if cached and cached.get("resultado", "VERDE") == "VERDE":
+                        arbol = cached.get("arbol") or datos["arbol"]
+                        commit_origen = cached.get("commit_origen", "?")
+                        resumen = cached.get("resumen", "")
+                        duracion_orig = cached.get("duracion_original_s", 0)
+                        tiempo_ahorrado = max(0, int(duracion_orig - (time.time() - tiempo_inicio)))
+                        edad_min = 0
+                        ts_str = cached.get("timestamp")
+                        if ts_str:
+                            try:
+                                ts_dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+                                if ts_dt.tzinfo is None:
+                                    ts_dt = ts_dt.replace(tzinfo=timezone.utc)
+                                edad_min = max(0, int((datetime.now(timezone.utc) - ts_dt).total_seconds() // 60))
+                            except Exception:
+                                edad_min = 0
+                        try:
+                            registrar_evento_cache(
+                                cache_dir,
+                                {
+                                    "tipo": "hit",
+                                    "clave": datos["clave"],
+                                    "arbol": arbol,
+                                    "commit_origen": commit_origen,
+                                    "identificador": identificador,
+                                    "tiempo_ahorrado_estimado_s": tiempo_ahorrado,
+                                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                                },
+                            )
+                        except Exception:
+                            pass
+                        print(
+                            f"CI LOCAL: VERDE ({identificador}, caché árbol {arbol} commit origen {commit_origen} edad {edad_min} min, {resumen})"
+                        )
+                        sys.exit(0)
+                    else:
+                        registrar_evento_cache(
+                            cache_dir,
+                            {
+                                "tipo": "miss",
+                                "clave": datos["clave"],
+                                "arbol": datos["arbol"],
+                                "identificador": identificador,
+                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                            },
+                        )
+        except Exception:
+            pass
 
         # 3. Ejecutar pytest
         env = os.environ.copy()
@@ -210,6 +435,7 @@ def main():
 
         cmd_pytest = [python_bin, "-m", "pytest", "-q"]
         try:
+            inicio_pytest = time.time()
             res_pytest = subprocess.run(
                 cmd_pytest,
                 capture_output=True,
@@ -236,6 +462,24 @@ def main():
         duracion_total = int(time.time() - tiempo_inicio)
 
         if res_pytest.returncode == 0:
+            if datos:
+                try:
+                    guardar_cache(
+                        os.path.expanduser(args.cache_dir),
+                        datos["clave"],
+                        {
+                            "resultado": "VERDE",
+                            "clave": datos["clave"],
+                            "arbol": datos["arbol"],
+                            "commit_origen": datos["commit"],
+                            "identificador": identificador,
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "duracion_original_s": int(time.time() - inicio_pytest) if inicio_pytest is not None else duracion_total,
+                            "resumen": resumen_pytest(salida_pytest),
+                        },
+                    )
+                except Exception:
+                    pass
             print(f"CI LOCAL: VERDE ({identificador}, {duracion_total}s)")
             sys.exit(0)
         else:
