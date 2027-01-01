@@ -140,7 +140,7 @@ def test_3_crear_carpeta_admin_e_invalidos(auth_env):
 
     resp_list_admin = client.get("/api/folders", headers=admin_h)
     assert resp_list_admin.status_code == 200
-    assert "otra" in resp_list_admin.json()
+    assert "otra" not in resp_list_admin.json()  # 149
 
     token_std2, _, user_id_std2 = invitar_y_canjear(client, admin_h, "UserStd2", ["fotos"])
     headers_std2 = {"x-device-token": token_std2}

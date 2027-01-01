@@ -9,7 +9,7 @@ function listaCarpetas(items, foldersMeta, privateFolder, role) {
     
     let nombres = [];
     if (isAdmin) {
-        nombres = ['root', privateFolder, ...Array.from(contexts).filter(c => c !== 'root' && c !== privateFolder)];
+        nombres = ['root', privateFolder, ...Array.from(contexts).filter(c => c !== 'root' && c !== privateFolder && !String(c).startsWith('privado_'))];
     } else {
         nombres = [privateFolder, ...Array.from(contexts).filter(c => c !== 'root' && c !== privateFolder && !c.startsWith('privado_'))];
     }

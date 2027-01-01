@@ -46,7 +46,7 @@ def test_carpetas_usuario(client):
     assert r_admin.status_code == 200
     assert "Viaje Ana" in r_ana.json()
     assert "Viaje Ana" not in r_luis.json()
-    assert "Viaje Ana" in r_admin.json()
+    assert "Viaje Ana" not in r_admin.json()  # 149: privada no compartida
 
     r_dup = client.post("/api/folders", json={"name":"Viaje Ana"}, headers=LUIS)
     assert r_dup.status_code == 409
