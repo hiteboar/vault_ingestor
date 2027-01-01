@@ -24,6 +24,8 @@ let activeCancel = null;
 let activeEntryId = null;
 let cancelRequested = false;
 let nativeListenersReady = false;
+let lastProgressAt = 0;
+let queueGeneration = 0;
 
 const emit = () => {
   const snapshot = queue.map((entry) => ({ ...entry }));
@@ -213,6 +215,7 @@ export const enqueueSharedFiles = async (files, folder) => {
 
 const uploadEntry = async (entry) => {
   const onProgress = (prog) => {
+    lastProgressAt = Date.now();
     currentProgress = {
       id: entry.id,
       percent: prog && typeof prog === 'object' ? prog.percent || 0 : prog || 0,
@@ -287,40 +290,65 @@ export const processQueue = async () => {
     return;
   }
   processing = true;
+  const generation = queueGeneration;
   activeEntryId = entry.id;
   currentProgress = { id: entry.id, percent: 0, loadedBytes: 0, totalBytes: entry.size || 0 };
   await updateEntry(entry.id, (item) => ({
-    ...item, status: 'uploading', nextRetryAt: null, updatedAt: Date.now(),
+    ...item,
+    status: 'uploading',
+    nextRetryAt: null,
+    updatedAt: Date.now(),
   }));
-
+  emit();
+  let watchdog = null;
   try {
     const info = await FileSystem.getInfoAsync(entry.localUri);
-    if (!info.exists) throw new Error('El archivo encolado ya no existe en el telefono');
-    await uploadEntry(entry);
+    if (!info.exists) {
+      throw new Error('Archivo local no encontrado');
+    }
+    lastProgressAt = Date.now();
+    await Promise.race([
+      uploadEntry(entry),
+      new Promise((_, reject) => {
+        watchdog = setInterval(() => {
+          if (core.isStalled(lastProgressAt, Date.now())) {
+            clearInterval(watchdog);
+            if (activeCancel) {
+              try { activeCancel(); } catch (e) {}
+            }
+            reject(new Error('Subida sin progreso: se reintentara'));
+          }
+        }, 15000);
+      }),
+    ]);
+    if (generation !== queueGeneration) return;
     currentProgress = null;
     await removeEntry(entry);
-    // El aviso de fin lo da la notificacion nativa en la subida directa;
-    // en la de trozos (JS) lo damos aqui.
     if (!core.useBackgroundDirect(entry)) {
       await notify('Subida completada', `Se ha subido ${entry.name}.`);
     }
   } catch (error) {
+    if (generation !== queueGeneration) return;
     currentProgress = null;
-    const message = error && error.message ? error.message : 'Error de subida';
+    const message = error && error.message ? error.message : String(error);
     if (cancelRequested || message.includes('cancel')) {
-      // Cancelacion manual: se retira de la cola y se borra la copia.
       cancelRequested = false;
       await removeEntry(entry);
     } else {
-      const fresh = queue.find((item) => item.id === entry.id) || entry;
+      const fresh = queue.find((i) => i.id === entry.id) || entry;
       await handleFailure(fresh, message);
     }
   } finally {
-    processing = false;
-    activeEntryId = null;
-    activeCancel = null;
-    emit();
-    processQueue();
+    clearInterval(watchdog);
+    if (generation === queueGeneration) {
+      processing = false;
+      activeEntryId = null;
+      activeCancel = null;
+      currentProgress = null;
+      lastProgressAt = 0;
+      emit();
+      processQueue();
+    }
   }
 };
 
@@ -341,32 +369,44 @@ export const retryFailed = async () => {
   processQueue();
 };
 
-export const cancelCurrent = async () => {
-  await loadQueue();
+export const forceClearQueue = async () => {
   cancelRequested = true;
+  queueGeneration++;
   if (wakeTimer) {
     clearTimeout(wakeTimer);
     wakeTimer = null;
   }
-  const toRemove = queue.filter((entry) => entry.id !== activeEntryId);
-  if (toRemove.length) {
-    queue = queue.filter((entry) => entry.id === activeEntryId);
-    await saveQueue();
-    emit();
-    for (const entry of toRemove) {
-      if (entry.localUri) {
-        try { await FileSystem.deleteAsync(entry.localUri, { idempotent: true }); } catch (_) {}
-      }
+  const removed = [...queue];
+  const cancelFn = activeCancel;
+  queue = [];
+  currentProgress = null;
+  processing = false;
+  activeEntryId = null;
+  activeCancel = null;
+  cancelRequested = false;
+  lastProgressAt = 0;
+  await saveQueue();
+  emit();
+  if (cancelFn) {
+    Promise.resolve().then(() => cancelFn()).catch(() => {});
+  }
+  for (const entry of removed) {
+    if (entry && entry.localUri) {
+      FileSystem.deleteAsync(entry.localUri, { idempotent: true }).catch(() => {});
     }
   }
-  if (activeCancel) {
-    try { await activeCancel(); } catch (_) {}
-  }
-  if (!processing) {
-    cancelRequested = false;
-    currentProgress = null;
-    emit();
-  }
+  return removed.length;
+};
+
+export const cancelCurrent = async () => {
+  await loadQueue();
+  return await forceClearQueue();
+};
+
+export const resetUploadQueue = async () => {
+  await loadQueue();
+  const canceladas = await forceClearQueue();
+  return { canceladas };
 };
 
 export const discardFailed = async () => {

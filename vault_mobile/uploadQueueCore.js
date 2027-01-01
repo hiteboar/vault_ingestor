@@ -219,7 +219,14 @@ function cancelAllEntries(queue) {
   return { queue: [], removed: [...entries] };
 }
 
+const STALL_TIMEOUT_MS = 120000;
+function isStalled(lastProgressAt, now, timeoutMs = STALL_TIMEOUT_MS) {
+  return lastProgressAt > 0 && now - lastProgressAt > timeoutMs;
+}
+
 module.exports = {
+  STALL_TIMEOUT_MS,
+  isStalled,
   MAX_QUEUE_ATTEMPTS,
   BACKGROUND_DIRECT_MAX_BYTES,
   backoffMs,
