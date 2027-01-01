@@ -520,17 +520,40 @@ class AuthManager:
 
     def list_users(self) -> List[Dict]:
         users_by_id: Dict[str, Dict] = {}
+        device_counts: Dict[str, int] = {}
+        if isinstance(self.users, dict):
+            for uid, u in self.users.items():
+                if not isinstance(u, dict) or u.get("role", "standard") != "standard":
+                    continue
+                resolved_uid = u.get("user_id") or uid
+                if not resolved_uid or resolved_uid in users_by_id:
+                    continue
+                users_by_id[resolved_uid] = {
+                    "user_id": resolved_uid,
+                    "name": u.get("name") or resolved_uid,
+                    "role": "standard",
+                    "devices": 0,
+                    "private_folder": u.get("private_folder"),
+                }
         for d in self.linked_devices.values():
             if not isinstance(d, dict):
                 continue
             uid = d.get("user_id")
-            if not uid or uid in users_by_id:
+            if not uid:
                 continue
-            users_by_id[uid] = {
-                "user_id": uid,
-                "name": d.get("name") or uid,
-                "role": d.get("role", "standard"),
-            }
+            device_counts[uid] = device_counts.get(uid, 0) + 1
+            if uid not in users_by_id:
+                users_by_id[uid] = {
+                    "user_id": uid,
+                    "name": d.get("name") or uid,
+                    "role": d.get("role", "standard"),
+                    "devices": 0,
+                    "private_folder": d.get("private_folder"),
+                }
+            elif not users_by_id[uid].get("private_folder") and d.get("private_folder"):
+                users_by_id[uid]["private_folder"] = d.get("private_folder")
+        for uid, user in users_by_id.items():
+            user["devices"] = device_counts.get(uid, 0)
         users = list(users_by_id.values())
         users.sort(key=lambda u: (u.get("name") or "", u.get("user_id") or ""))
         return users

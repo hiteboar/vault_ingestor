@@ -286,6 +286,7 @@ const sheetPanResponder = useRef(
   const [devicesLoading, setDevicesLoading] = useState(false);
   const [currentDeviceId, setCurrentDeviceId] = useState(null);
   const [privateFolder, setPrivateFolder] = useState(null);
+  const [usersSinDispositivos, setUsersSinDispositivos] = useState([]);
 
   const cargarPersonas = async () => {
     try {
@@ -302,13 +303,33 @@ const sheetPanResponder = useRef(
     setDevicesModal(true);
     setDevicesLoading(true);
     try {
-      const [list, me] = await Promise.all([api.fetchDevices(), api.getMe()]);
+      const [list, me, users] = await Promise.all([
+        api.fetchDevices(),
+        api.getMe(),
+        api.listUsers ? api.listUsers() : Promise.resolve([])
+      ]);
       setDevices(Array.isArray(list) ? list : []);
       setCurrentDeviceId(me?.id ?? null);
+      setUsersSinDispositivos(
+        Array.isArray(users)
+          ? users.filter((u) => u.role !== 'admin' && u.devices === 0)
+          : []
+      );
     } catch (e) {
       Alert.alert('Error', 'No se pudieron cargar los dispositivos.');
     } finally {
       setDevicesLoading(false);
+    }
+  };
+
+  const handleReinvite = async (user) => {
+    try {
+      const data = await api.createInvite([], { name: user.name, userId: user.user_id });
+      setInviteData(data);
+      setDevicesModal(false);
+      setInviteModal(true);
+    } catch (e) {
+      Alert.alert('Error', 'No se pudo generar la invitación.');
     }
   };
 
@@ -1978,19 +1999,14 @@ const etiquetaCarpetaDestino = (f) => {
       setInviteConfigModal(true);
       setDrawerOpen(false);
       try {
-          const list = await api.fetchDevices();
-          const seen = new Set();
-          const uniqueUsers = [];
-          for (const d of Array.isArray(list) ? list : []) {
-              if (d.role !== 'admin' && d.user_id && !seen.has(d.user_id)) {
-                  seen.add(d.user_id);
-                  uniqueUsers.push({
-                      user_id: d.user_id,
-                      name: d.name,
-                      private_folder: d.private_folder,
-                  });
-              }
-          }
+          const list = await api.listUsers();
+          const uniqueUsers = (Array.isArray(list) ? list : [])
+              .filter((u) => u && u.role !== 'admin' && u.user_id)
+              .map((u) => ({
+                  user_id: u.user_id,
+                  name: u.name,
+                  private_folder: u.private_folder,
+              }));
           setInviteUsers(uniqueUsers);
       } catch (e) {
           setInviteUsers([]);
@@ -4020,6 +4036,48 @@ const etiquetaCarpetaDestino = (f) => {
                     );
                   }}
                 />
+               )}
+
+               {usersSinDispositivos.length > 0 && (
+                 <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#2a2a35' }}>
+                   <Text style={{ color: '#a0a0b0', fontSize: 12, fontWeight: '600', marginBottom: 8 }}>
+                     Sin dispositivos
+                   </Text>
+                   {usersSinDispositivos.map((u) => (
+                     <View
+                       key={u.user_id}
+                       style={{
+                         flexDirection: 'row',
+                         alignItems: 'center',
+                         justifyContent: 'space-between',
+                         backgroundColor: '#1e1e26',
+                         borderRadius: 8,
+                         paddingVertical: 8,
+                         paddingHorizontal: 12,
+                         marginBottom: 6,
+                       }}
+                     >
+                       <Text style={{ color: '#e5e5ef', fontSize: 14, flex: 1, marginRight: 8 }}>
+                         {u.name}
+                       </Text>
+                       <TouchableOpacity
+                         style={{
+                           backgroundColor: '#2d2d3a',
+                           borderColor: '#3f3f52',
+                           borderWidth: 1,
+                           borderRadius: 6,
+                           paddingVertical: 6,
+                           paddingHorizontal: 12,
+                         }}
+                         onPress={() => handleReinvite(u)}
+                       >
+                         <Text style={{ color: '#e5e5ef', fontSize: 13, fontWeight: '600' }}>
+                           Reinvitar
+                         </Text>
+                       </TouchableOpacity>
+                     </View>
+                   ))}
+                 </View>
                )}
 
                <TouchableOpacity
