@@ -24,6 +24,7 @@ class AuthManager:
         self.state_file = state_dir / "linked_devices.json"
         self.pin_file = state_dir / "pending_pins.json"
         self.invites_file = state_dir / "pending_invites.json"
+        self.users_file = state_dir / "users.json"
         try:
             self.state_dir.mkdir(parents=True, exist_ok=True)
         except Exception as e:
@@ -32,7 +33,9 @@ class AuthManager:
         self.linked_devices = self._load(self.state_file)
         self.pending_pins = {}
         self.pending_invites = self._load(self.invites_file)
+        self.users = self._load(self.users_file)
         self._migrate_devices()
+        self._sync_users()
 
     @staticmethod
     def _hash(value: str) -> str:
@@ -93,6 +96,103 @@ class AuthManager:
         if changed:
             self._save(self.state_file, self.linked_devices)
 
+    @staticmethod
+    def _merge_user_folders(
+        private_folder: Optional[str], *folder_lists: Optional[List[str]]
+    ) -> List[str]:
+        merged: List[str] = []
+        if private_folder:
+            merged.append(private_folder)
+        for folders in folder_lists:
+            if not isinstance(folders, list):
+                continue
+            for folder in folders:
+                if not folder or folder == "*":
+                    continue
+                if folder.startswith("privado_") and folder != private_folder:
+                    continue
+                if folder not in merged:
+                    merged.append(folder)
+        return merged
+
+    def _sync_users(self, save: bool = True):
+        if not isinstance(self.users, dict):
+            self.users = {}
+        changed = False
+        sources = list(self.pending_invites.values()) + list(self.linked_devices.values())
+        for d in sources:
+            if not isinstance(d, dict) or d.get("role") != "standard":
+                continue
+            uid = d.get("user_id")
+            if not uid:
+                continue
+            existing = self.users.get(uid)
+            if not isinstance(existing, dict):
+                existing = {}
+            existing_name = str(existing.get("name") or "").strip()
+            candidate_name = str(d.get("name") or "").strip()
+            final_name = existing_name or candidate_name or uid
+            final_private = existing.get("private_folder") or d.get("private_folder")
+            final_folders = self._merge_user_folders(
+                final_private,
+                existing.get("allowed_folders"),
+                d.get("allowed_folders"),
+            )
+            if (
+                uid not in self.users
+                or not isinstance(self.users.get(uid), dict)
+                or existing.get("user_id") != uid
+                or existing.get("name") != final_name
+                or existing.get("role") != "standard"
+                or existing.get("private_folder") != final_private
+                or existing.get("allowed_folders") != final_folders
+                or not existing.get("actualizado_en")
+            ):
+                self.users[uid] = {
+                    "user_id": uid,
+                    "name": final_name,
+                    "role": "standard",
+                    "private_folder": final_private,
+                    "allowed_folders": final_folders,
+                    "actualizado_en": self._now_iso(),
+                }
+                changed = True
+        if save and changed:
+            self._save(self.users_file, self.users)
+
+    def _remember_user(
+        self,
+        user_id: Optional[str],
+        name: Optional[str] = None,
+        private_folder: Optional[str] = None,
+        allowed_folders: Optional[List[str]] = None,
+    ) -> Optional[Dict]:
+        if not user_id:
+            return None
+        existing = self.users.get(user_id)
+        if not isinstance(existing, dict):
+            existing = {}
+        clean_name = str(name).strip() if name is not None else ""
+        existing_name = str(existing.get("name") or "").strip()
+        final_name = clean_name or existing_name or user_id
+        final_private = existing.get("private_folder") or private_folder
+        final_folders = self._merge_user_folders(
+            final_private,
+            existing.get("allowed_folders"),
+            allowed_folders,
+        )
+        record = {
+            "user_id": user_id,
+            "name": final_name,
+            "role": "standard",
+            "private_folder": final_private,
+            "allowed_folders": final_folders,
+            "actualizado_en": self._now_iso(),
+        }
+        self.users[user_id] = record
+        self._save(self.users_file, self.users)
+        return record
+
     def _prune_invites(self, now: Optional[float] = None) -> bool:
         if now is None:
             now = time.time()
@@ -145,6 +245,12 @@ class AuthManager:
             "last_seen": now_iso,
         }
         self._save(self.state_file, self.linked_devices)
+        if user_id and role == "standard":
+            self._remember_user(
+                user_id,
+                private_folder=private_folder,
+                allowed_folders=allowed_folders,
+            )
         return token
 
     def generate_pin(
@@ -196,7 +302,9 @@ class AuthManager:
         folders = ["*"] if allowed_folders is None else list(allowed_folders)
         all_records = [
             d
-            for d in list(self.linked_devices.values()) + list(self.pending_invites.values())
+            for d in list(self.users.values())
+            + list(self.linked_devices.values())
+            + list(self.pending_invites.values())
             if isinstance(d, dict)
         ]
 
@@ -204,6 +312,7 @@ class AuthManager:
             assigned_user_id = user_id or ("admin" if role == "admin" else None)
             private_folder = None
         else:
+            matches = []
             if user_id:
                 matches = [d for d in all_records if d.get("user_id") == user_id]
                 if not matches:
@@ -231,7 +340,17 @@ class AuthManager:
             if private_folder in other_private_folders:
                 private_folder = f"{private_folder}_{assigned_user_id[-4:]}"
 
-            if "*" in folders:
+            if user_id:
+                passed_folders = [] if allowed_folders is None else list(allowed_folders)
+                if "*" in passed_folders:
+                    folders = ["*"]
+                else:
+                    folders = self._merge_user_folders(
+                        private_folder,
+                        *(m.get("allowed_folders") for m in matches),
+                        passed_folders,
+                    )
+            elif "*" in folders:
                 folders = ["*"]
             else:
                 folders = [private_folder] + [f for f in folders if f != private_folder and not f.startswith("privado_")]
@@ -251,6 +370,13 @@ class AuthManager:
             "expires_at": expires_at,
         }
         self._save(self.invites_file, self.pending_invites)
+        if role == "standard":
+            self._remember_user(
+                assigned_user_id,
+                name=name,
+                private_folder=private_folder,
+                allowed_folders=folders,
+            )
         return {
             "invite_token": invite_token,
             "pin": pin,
@@ -394,17 +520,40 @@ class AuthManager:
 
     def list_users(self) -> List[Dict]:
         users_by_id: Dict[str, Dict] = {}
+        device_counts: Dict[str, int] = {}
+        if isinstance(self.users, dict):
+            for uid, u in self.users.items():
+                if not isinstance(u, dict) or u.get("role", "standard") != "standard":
+                    continue
+                resolved_uid = u.get("user_id") or uid
+                if not resolved_uid or resolved_uid in users_by_id:
+                    continue
+                users_by_id[resolved_uid] = {
+                    "user_id": resolved_uid,
+                    "name": u.get("name") or resolved_uid,
+                    "role": "standard",
+                    "devices": 0,
+                    "private_folder": u.get("private_folder"),
+                }
         for d in self.linked_devices.values():
             if not isinstance(d, dict):
                 continue
             uid = d.get("user_id")
-            if not uid or uid in users_by_id:
+            if not uid:
                 continue
-            users_by_id[uid] = {
-                "user_id": uid,
-                "name": d.get("name") or uid,
-                "role": d.get("role", "standard"),
-            }
+            device_counts[uid] = device_counts.get(uid, 0) + 1
+            if uid not in users_by_id:
+                users_by_id[uid] = {
+                    "user_id": uid,
+                    "name": d.get("name") or uid,
+                    "role": d.get("role", "standard"),
+                    "devices": 0,
+                    "private_folder": d.get("private_folder"),
+                }
+            elif not users_by_id[uid].get("private_folder") and d.get("private_folder"):
+                users_by_id[uid]["private_folder"] = d.get("private_folder")
+        for uid, user in users_by_id.items():
+            user["devices"] = device_counts.get(uid, 0)
         users = list(users_by_id.values())
         users.sort(key=lambda u: (u.get("name") or "", u.get("user_id") or ""))
         return users
