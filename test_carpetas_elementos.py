@@ -33,7 +33,7 @@ class TestCarpetasElementos(unittest.TestCase):
         self.assertIn('privado_x', [x['name'] for x in data['adm']])
         self.assertIn('Compartida', [x['name'] for x in data['adm']])
         self.assertIn('Vacia', [x['name'] for x in data['adm']])
-        self.assertIn('privado_y', [x['name'] for x in data['adm']])
+        self.assertNotIn('privado_y', [x['name'] for x in data['adm']])  # 149
 
         # std: sin root/privado_y, con Vacia
         self.assertNotIn('root', [x['name'] for x in data['std']])

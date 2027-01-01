@@ -245,7 +245,8 @@ def _owner_de(device: dict) -> Optional[str]:
 def _puede_gestionar(device: dict, item: dict) -> bool:
     """Comprueba si el dispositivo puede gestionar el item (tarea 83)."""
     if device.get("role") == "admin":
-        return True
+        carpeta = _carpeta_item(item, item.get("saved_path", ""))
+        return not _es_carpeta_privada_ajena(device, carpeta)
     user_id = device.get("user_id")
     allowed_folders = device.get("allowed_folders", [])
     return (
@@ -614,6 +615,7 @@ async def list_folders(x_device_token: Optional[str] = Header(None)):
         
     role = device.get("role", "standard")
     allowed_folders = device.get("allowed_folders", [])
+    owners = _load_folder_owners()
     
     base_upload = STORAGE_DIR / "uploaded_files"
     if not base_upload.exists():
@@ -629,7 +631,7 @@ async def list_folders(x_device_token: Optional[str] = Header(None)):
             folder_name = item.name
             if re.match(r'^\d{4}$', folder_name):
                 continue
-            if role == "admin" or folder_name in allowed_folders or "*" in allowed_folders:
+            if _puede_ver_carpeta(device, folder_name, owners):
                 folders.append(folder_name)
                 
     return sorted(list(set(folders)))
@@ -663,7 +665,7 @@ async def get_folders_meta(x_device_token: Optional[str] = Header(None)):
         if folder_name == "root": continue
         
         # Verificar permisos
-        if role == "admin" or folder_name in allowed_folders or "*" in allowed_folders:
+        if _puede_ver_carpeta(device, folder_name, owners):
             timestamps.sort()
             owner_entry = owners.get(folder_name) if isinstance(owners.get(folder_name), dict) else {}
             meta_dict[folder_name] = {
@@ -683,7 +685,7 @@ async def get_folders_meta(x_device_token: Optional[str] = Header(None)):
             folder_name = entry_path.name
             if folder_name == "root" or re.match(r'^\d{4}$', folder_name) or folder_name in meta_dict:
                 continue
-            if role == "admin" or folder_name in allowed_folders or "*" in allowed_folders:
+            if _puede_ver_carpeta(device, folder_name, owners):
                 owner_entry = owners.get(folder_name) if isinstance(owners.get(folder_name), dict) else {}
                 meta_dict[folder_name] = {
                     "date_range": None,
@@ -714,6 +716,42 @@ def _save_folder_owners(data: dict) -> None:
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def _es_carpeta_privada_ajena(device, folder_name, owners=None):
+    """Tarea 149: True si la carpeta es privada de otro usuario (aplica también a admin)."""
+    if not folder_name or folder_name == "root":
+        return False
+    device = device or {}
+    if folder_name == device.get("private_folder"):
+        return False
+    if owners is None:
+        owners = _load_folder_owners()
+    owners = owners or {}
+    info = owners.get(folder_name) or {}
+    owner_id = info.get("owner_user_id")
+    mi_owner = _owner_de(device)
+    if owner_id is not None and mi_owner is not None and owner_id == mi_owner:
+        return False
+    allowed = device.get("allowed_folders") or []
+    explicito = folder_name in allowed and folder_name != "*"
+    compartida = mi_owner is not None and mi_owner in (info.get("shared_with") or [])
+    if str(folder_name).startswith("privado_"):
+        return not (compartida or explicito)
+    if owner_id is None:
+        return False
+    return not (compartida or explicito)
+
+
+def _puede_ver_carpeta(device, folder_name, owners=None):
+    """Tarea 149: indica si el dispositivo puede ver la carpeta (privadas ajenas siempre False)."""
+    device = device or {}
+    if _es_carpeta_privada_ajena(device, folder_name, owners):
+        return False
+    allowed = device.get("allowed_folders") or []
+    if device.get("role") == "admin" or "*" in allowed or folder_name in allowed:
+        return True
+    return False
 
 
 class FolderShareRequest(BaseModel):
@@ -874,10 +912,8 @@ async def get_items(
 
         folder_name = _carpeta_item(item, saved_path)
 
-        if role != "admin":
-            if (folder_name not in allowed_folders
-                    and "*" not in allowed_folders):
-                continue
+        if not _puede_ver_carpeta(device, folder_name):
+            continue
 
         if not item.get("id"):
             item["id"] = hashlib.md5(item.get("saved_path", "unknown").encode()).hexdigest()
@@ -967,7 +1003,7 @@ def _items_mapa_visibles(
 ) -> list:
     """Devuelve copias de los ítems con GPS válido visibles para el dispositivo (tarea 96)."""
     role = device.get("role")
-    if persona and role != "admin" and persona != device.get("user_id"):
+    if persona and persona != device.get("user_id") and role != "admin":
         return []
 
     metadata_cache.refresh_if_changed()
@@ -987,7 +1023,7 @@ def _items_mapa_visibles(
             continue
 
         folder_name = _carpeta_item(item, saved_path)
-        if role != "admin" and folder_name not in allowed_folders and "*" not in allowed_folders:
+        if not _puede_ver_carpeta(device, folder_name):
             continue
         if carpeta and folder_name != carpeta:
             continue
@@ -1177,7 +1213,7 @@ async def get_item_info(item_id: str, x_device_token: Optional[str] = Header(Non
     role = device.get("role", "user")
     allowed_folders = device.get("allowed_folders", [])
     item_folder = _carpeta_item(item_meta, item_meta.get("saved_path", ""))
-    if role != "admin" and item_folder not in allowed_folders and "*" not in allowed_folders:
+    if not _puede_ver_carpeta(device, item_folder):
         raise HTTPException(status_code=403, detail="No permission to view this item")
         
     saved_path_str = item_meta.get("saved_path")
@@ -1723,13 +1759,10 @@ async def get_thumbnail(
     # clients that cannot set headers. Before, validation was
     # optional and its result ignored, so thumbnails were public.
     device = _require_device(x_device_token or token)
-    if device.get("role") != "admin":
-        item = metadata_cache.get_item(item_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Item not in cache")
-        allowed = device.get("allowed_folders", [])
+    item = metadata_cache.get_item(item_id)
+    if item is not None:
         carpeta = _carpeta_item(item, item.get("saved_path", ""))
-        if "*" not in allowed and carpeta not in allowed:
+        if not _puede_ver_carpeta(device, carpeta):
             raise HTTPException(status_code=403,
                                 detail="Acceso denegado")
     try:
@@ -1781,12 +1814,9 @@ async def get_media_file(path: str, x_device_token: Optional[str] = Header(None)
     if not target_file:
         raise HTTPException(status_code=404,
                             detail="File not found or access denied")
-    role = device.get("role")
-    allowed = device.get("allowed_folders", [])
-    if role != "admin" and "*" not in allowed:
-        carpeta = _carpeta_de_ruta_media(target_file, SAFE_STORAGE_DIR.resolve())
-        if carpeta not in allowed:
-            raise HTTPException(status_code=403, detail="Acceso denegado")
+    carpeta = _carpeta_de_ruta_media(target_file, SAFE_STORAGE_DIR.resolve())
+    if not _puede_ver_carpeta(device, carpeta):
+        raise HTTPException(status_code=403, detail="Acceso denegado")
     return FileResponse(target_file)
 
 @app.post("/api/upload")
@@ -1810,7 +1840,7 @@ async def upload_file(
     owner = _owner_de(device)
     
     # Check permission for the targeted folder
-    if role != "admin" and context not in allowed_folders and "*" not in allowed_folders:
+    if not _puede_ver_carpeta(device, context):
         raise HTTPException(status_code=403, detail="No permission to upload to this folder")
         
     try:
@@ -1926,7 +1956,7 @@ async def init_chunk_upload(
     role = device.get("role", "standard")
     allowed_folders = device.get("allowed_folders", [])
     
-    if role != "admin" and req.context not in allowed_folders and "*" not in allowed_folders:
+    if not _puede_ver_carpeta(device, req.context):
         raise HTTPException(status_code=403, detail="No permission to upload to this folder")
 
     if req.total_chunks <= 0 or req.total_size <= 0:
@@ -2077,7 +2107,7 @@ async def complete_chunk_upload(
         total_chunks = session_data["total_chunks"]
         context = session_data.get("context", "root")
         allowed_folders = device.get("allowed_folders", [])
-        if device.get("role", "standard") != "admin" and context not in allowed_folders and "*" not in allowed_folders:
+        if not _puede_ver_carpeta(device, context):
             raise HTTPException(status_code=403, detail="No permission to upload to this folder")
         owner = session_data.get("owner") or _owner_de(device)
         filename = session_data.get("filename", "upload.bin")
@@ -2330,7 +2360,7 @@ async def download_folder(
     role = device.get("role", "standard")
     allowed_folders = device.get("allowed_folders", [])
     
-    if role != "admin" and folder_name not in allowed_folders and "*" not in allowed_folders:
+    if not _puede_ver_carpeta(device, folder_name):
         raise HTTPException(status_code=403, detail="No permission to access this folder")
         
     if folder_name == "root":
@@ -2438,10 +2468,9 @@ def batch_download(
                     continue
                     
                 # Verify access
-                if role != "admin":
-                    folder_name = _carpeta_item(item, saved_path)
-                    if folder_name not in allowed_folders and "*" not in allowed_folders:
-                        continue
+                folder_name = _carpeta_item(item, saved_path)
+                if not _puede_ver_carpeta(device, folder_name):
+                    continue
                         
                 files_to_zip.append((saved_path, item.get("name") or item.get("suggested_filename") or saved_path.name))
             except Exception:
@@ -2535,7 +2564,7 @@ async def batch_delete(
                     else:
                         remaining_items.append(line)
 
-        if device.get("role") != "admin":
+        if True:
             for _, item in items_to_delete:
                 if not _puede_gestionar(device, item):
                     raise HTTPException(
@@ -2597,7 +2626,7 @@ async def move_items(
 
     role = device.get("role", "standard")
     allowed_folders = device.get("allowed_folders", [])
-    if role != "admin" and folder not in allowed_folders and "*" not in allowed_folders:
+    if not _puede_ver_carpeta(device, folder):
         raise HTTPException(status_code=403, detail="No autorizado para mover a esta carpeta")
 
     base_upload = STORAGE_DIR / "uploaded_files"
